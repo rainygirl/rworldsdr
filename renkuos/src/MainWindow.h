@@ -11,9 +11,8 @@
 
 class AudioOut;
 class BMessageRunner;
-class BStringView;
-class BTextControl;
 class PanelView;
+class SearchView;
 class StationListView;
 class WaterfallView;
 class WindowListener;
@@ -31,14 +30,14 @@ private:
 	void StopPlaying();
 	void SetBand(const std::string& band);
 	void RenderList();
-	void UpdateLabels();
+	void UpdateDial();
 	void ApplyVolume();
 
 	std::vector<Receiver> fReceivers;
+	std::vector<std::pair<int, int> > fAll; // every station, by frequency
 	PanelView* fPanel;
 	WaterfallView* fWaterfall;
-	BTextControl* fSearch;
-	BStringView* fCount;
+	SearchView* fSearch;
 	StationListView* fList;
 	BMessageRunner* fTick;
 	BMessageRunner* fMinute;

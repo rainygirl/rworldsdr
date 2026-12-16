@@ -114,4 +114,6 @@ use one connection per receiver.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The RenkuOS app ships the page's fonts, Doto and
+Geist, under the SIL Open Font License 1.1 (`renkuos/fonts/`), and country flags
+from the public-domain [region-flags](https://github.com/googlefonts/noto-emoji/tree/main/third_party/region-flags) set.

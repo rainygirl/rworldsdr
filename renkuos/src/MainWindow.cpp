@@ -1,12 +1,10 @@
 #include "MainWindow.h"
 
 #include <Application.h>
+#include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
-#include <ScrollView.h>
-#include <StringView.h>
-#include <TextControl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -23,11 +21,31 @@ enum {
 	kMsgText = 'text',
 	kMsgSignal = 'sign',
 	kMsgSpectrum = 'spec',
-	kMsgSearch = 'srch',
-	kMsgSearchEnter = 'srEn',
 	kMsgTick = 'tick',
 	kMsgMinute = 'minu',
 };
+
+// the window the page shows for a station: KiwiSDR zoom, or the OpenWebRX
+// profile closest to it
+void
+ViewFor(const Receiver& r, double f, double& cf, double& sr)
+{
+	cf = sr = 0;
+	if (r.kiwi) {
+		const double bw = 30e6;
+		if (f < 2e6) { sr = bw / 16; cf = std::max(sr / 2, 1.115e6); return; }
+		sr = bw / 32;
+		cf = std::min(bw - sr / 2, std::max(sr / 2, std::floor(f / 250e3 + 0.5) * 250e3));
+		return;
+	}
+	double bd = 1e18;
+	for (size_t i = 0; i < r.profiles.size(); i++) {
+		const Profile& p = r.profiles[i];
+		if (f < p.cf - p.sr / 2 + 9e4 || f > p.cf + p.sr / 2 - 9e4) continue;
+		if (std::fabs(f - p.cf) < bd) { bd = std::fabs(f - p.cf); cf = p.cf; sr = p.sr; }
+	}
+	if (sr == 0 && !r.profiles.empty()) { cf = r.profiles[0].cf; sr = r.profiles[0].sr; }
+}
 
 } // namespace
 
@@ -72,31 +90,43 @@ private:
 
 MainWindow::MainWindow(const std::vector<Receiver>& receivers, const std::string& loadError)
 	:
-	BWindow(BRect(80, 60, 980, 700), "R WorldSDR", B_TITLED_WINDOW,
+	BWindow(BRect(40, 40, 1080, 780), "R WorldSDR", B_TITLED_WINDOW,
 		B_AUTO_UPDATE_SIZE_LIMITS | B_QUIT_ON_WINDOW_CLOSE),
 	fReceivers(receivers),
 	fBand("FM"), fCurR(-1), fCurS(-1), fLastR(-1), fLastS(-1), fFilter(-1),
 	fVolume(8), fMuted(false), fHoldL(0), fHoldR(0)
 {
+	for (size_t ri = 0; ri < fReceivers.size(); ri++)
+		for (size_t si = 0; si < fReceivers[ri].stations.size(); si++)
+			fAll.push_back(std::make_pair((int)ri, (int)si));
+	std::stable_sort(fAll.begin(), fAll.end(), [this](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+		return fReceivers[a.first].stations[a.second].f < fReceivers[b.first].stations[b.second].f;
+	});
+
 	fPanel = new PanelView();
 	fWaterfall = new WaterfallView();
-	fSearch = new BTextControl("search", "Search", "", new BMessage(kMsgSearchEnter));
-	fSearch->SetModificationMessage(new BMessage(kMsgSearch));
-	fCount = new BStringView("count", "");
-	fCount->SetExplicitMinSize(BSize(150, B_SIZE_UNSET));
-	fCount->SetAlignment(B_ALIGN_RIGHT);
+	fSearch = new SearchView();
 	fList = new StationListView();
-	BScrollView* scroll = new BScrollView("scroll", fList, 0, false, true);
+	// the list's 1px --line border
+	BGroupView* frame = new BGroupView(B_VERTICAL, 0);
+	frame->SetViewColor(Theme::kLine);
+	frame->GroupLayout()->SetInsets(1);
+	frame->AddChild(fList);
 
+	// .band: padding, then VFD, dial (12px), search (12px), list (8px)
+	BGroupView* root = new BGroupView(B_VERTICAL, 0);
+	root->SetViewColor(Theme::kBg);
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
+		.Add(root);
+	BLayoutBuilder::Group<>(root)
+		.SetInsets(16, 24, 16, 24)
 		.Add(fPanel)
+		.AddStrut(12)
 		.Add(fWaterfall)
-		.AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
-			.SetInsets(B_USE_SMALL_SPACING)
-			.Add(fSearch)
-			.Add(fCount)
-		.End()
-		.Add(scroll);
+		.AddStrut(12)
+		.Add(fSearch)
+		.AddStrut(8)
+		.Add(frame, 1);
 
 	fAudio = new AudioOut();
 	fListener = new WindowListener(this, fAudio);
@@ -105,7 +135,8 @@ MainWindow::MainWindow(const std::vector<Receiver>& receivers, const std::string
 	if (!loadError.empty())
 		fPanel->SetStatus("Station list: " + loadError);
 	else
-		fPanel->SetStatus("Pick a station");
+		fPanel->SetStatus("Not connected");
+	UpdateDial();
 	RenderList();
 	fTick = new BMessageRunner(BMessenger(this), new BMessage(kMsgTick), 60000);
 	fMinute = new BMessageRunner(BMessenger(this), new BMessage(kMsgMinute), 60000000);
@@ -149,13 +180,14 @@ MainWindow::Tune(int ri, int si)
 	OnAir o = StationOnAir(s, time(NULL));
 	fPanel->SetFrequency(FormatFreq(s.f), FreqUnit(s));
 	fPanel->SetStation(o.on ? o.name : s.name);
-	fPanel->SetText("TUNING...", false);
 	fPanel->SetPlaying(true, s.band == "FM");
+	fPanel->SetText("TUNING...", false);
 	fAudio->Clear();
 	if (newReceiver)
 		fWaterfall->Clear();
+	fWaterfall->SetMessage("Waiting for waterfall...");
 	fClient->Tune(&r, &s);
-	UpdateLabels();
+	UpdateDial();
 	RenderList();
 }
 
@@ -167,10 +199,13 @@ MainWindow::StopPlaying()
 	fCurR = fCurS = -1;
 	fPanel->SetPlaying(false, false);
 	fPanel->SetSignal(0);
-	fPanel->SetText("", false);
-	fPanel->SetStatus("Stopped");
+	fPanel->SetFrequency("---.-", fBand == "FM" ? "MHz" : "kHz");
+	fPanel->SetStation(fLastR >= 0 ? fReceivers[fLastR].stations[fLastS].name : "FM RADIO");
+	fPanel->SetText("STOPPED", false);
+	fPanel->SetStatus("Not connected");
 	fWaterfall->Clear();
-	UpdateLabels();
+	fWaterfall->SetMessage("Pick a station to show the waterfall");
+	UpdateDial();
 	RenderList();
 }
 
@@ -183,30 +218,47 @@ MainWindow::SetBand(const std::string& band)
 		fPanel->SetFrequency("---.-", band == "FM" ? "MHz" : "kHz");
 		fPanel->SetStation(band + " RADIO");
 	}
+	UpdateDial();
 	RenderList();
 }
 
 void
-MainWindow::UpdateLabels()
+MainWindow::UpdateDial()
 {
+	// the playing receiver, or (idle) the one with the lowest on-air station of the band
+	time_t now = time(NULL);
+	int ri = fCurR, si = fCurS;
+	if (ri < 0)
+		for (size_t i = 0; i < fAll.size(); i++) {
+			const Station& s = fReceivers[fAll[i].first].stations[fAll[i].second];
+			if (s.band == fBand && StationOnAir(s, now).on) { ri = fAll[i].first; si = fAll[i].second; break; }
+		}
 	std::vector<double> f;
 	std::vector<std::string> n;
-	if (fCurR >= 0) {
-		const Receiver& r = fReceivers[fCurR];
-		time_t now = time(NULL);
-		for (size_t i = 0; i < r.stations.size(); i++) {
-			OnAir o = StationOnAir(r.stations[i], now);
-			f.push_back(o.on ? r.stations[i].f : -1); // off-air: never inside the window
-			n.push_back(o.name);
-		}
+	if (ri < 0) {
+		fWaterfall->SetRange(0, 0, fBand == "FM");
+		fWaterfall->SetLabels(-1, f, n, -1, 0);
+		return;
 	}
-	fWaterfall->SetLabels(f, n, fCurS);
+	const Receiver& r = fReceivers[ri];
+	const Station& cur = r.stations[si];
+	double cf, sr;
+	ViewFor(r, cur.f, cf, sr);
+	fWaterfall->SetRange(cf, sr, cur.band == "FM");
+	for (size_t i = 0; i < r.stations.size(); i++) {
+		OnAir o = StationOnAir(r.stations[i], now);
+		// off-air or another band: never inside the window
+		f.push_back(o.on && r.stations[i].band == cur.band ? r.stations[i].f : -1);
+		n.push_back(o.name);
+	}
+	fWaterfall->SetLabels(ri, f, n, fCurR >= 0 ? fCurS : -1, cur.mod == "wfm" ? 150000 : 10000);
 }
 
 void
 MainWindow::RenderList()
 {
-	std::string q = Fold(fSearch->Text());
+	std::string raw = fSearch->Text();
+	std::string q = Fold(raw);
 	std::vector<std::string> terms;
 	size_t p = 0;
 	while (p < q.size()) {
@@ -256,20 +308,37 @@ MainWindow::RenderList()
 		fList->MakeEmpty();
 		BList items;
 		int sel = -1;
+		std::string t0 = terms.empty() ? "" : terms[0];
 		for (size_t i = 0; i < rows.size(); i++) {
 			const Row& x = rows[i];
 			const Receiver& r = fReceivers[x.r];
 			const Station& s = r.stations[x.s];
 			bool playing = x.r == fCurR && x.s == fCurS;
 			if (playing) sel = i;
-			items.AddItem(new StationItem(x.r, x.s, FormatFreq(s.f), FreqUnit(s), x.o.name, x.o.desc,
-				r.where, x.r == fFilter, playing));
+			items.AddItem(new StationItem(x.r, x.s, FormatFreq(s.f), FreqUnit(s), x.o.name,
+				s.band != "FM" ? x.o.cc : "", x.o.desc, r.where, r.cc, t0, x.r == fFilter, playing));
 		}
+		if (rows.empty())
+			items.AddItem(new StationItem(terms.empty() ? "Nothing on air in this band right now" : "No stations match"));
 		fList->AddList(&items);
 		fList->ScrollTo(0, top);
-		if (sel >= 0) fList->ScrollToSelection();
-		(void)sel;
+		if (sel >= 0) { // scrollIntoView({block: 'nearest'})
+			BRect fr = fList->ItemFrame(sel), b = fList->Bounds();
+			if (fr.top < b.top) fList->ScrollTo(0, fr.top);
+			else if (fr.bottom > b.bottom) fList->ScrollTo(0, fr.bottom - b.Height());
+		}
 	}
+	// inline completion: the first station name (by frequency) that starts with what was typed
+	std::string sug;
+	if (!q.empty())
+		for (size_t i = 0; i < fAll.size() && sug.empty(); i++) {
+			const Station& s = fReceivers[fAll[i].first].stations[fAll[i].second];
+			if (s.band != fBand) continue;
+			OnAir o = StationOnAir(s, now);
+			if (o.on && o.name.size() > raw.size() && Fold(o.name.substr(0, raw.size())) == q)
+				sug = raw + o.name.substr(raw.size());
+		}
+	fSearch->SetSuggestion(sug);
 	char cnt[128];
 	if (!terms.empty())
 		snprintf(cnt, sizeof(cnt), "%d / %d", (int)rows.size(), inBand);
@@ -280,7 +349,7 @@ MainWindow::RenderList()
 		const std::string& pl = fReceivers[fFilter].place;
 		c += " · " + pl.substr(0, pl.find(','));
 	}
-	fCount->SetText(c.c_str());
+	fSearch->SetCount(c);
 }
 
 void
@@ -317,7 +386,7 @@ MainWindow::MessageReceived(BMessage* msg)
 		}
 		case kMsgMinute:
 			RenderList(); // shortwave schedules change by the minute
-			UpdateLabels();
+			UpdateDial();
 			break;
 		case kMsgBand:
 			SetBand(msg->GetString("band", "FM"));
@@ -329,7 +398,7 @@ MainWindow::MessageReceived(BMessage* msg)
 				Tune(fLastR, fLastS);
 			else {
 				StationItem* it = (StationItem*)fList->ItemAt(0);
-				if (it != NULL) Tune(it->receiver, it->station);
+				if (it != NULL && it->receiver >= 0) Tune(it->receiver, it->station);
 			}
 			break;
 		case kMsgVolume:
@@ -337,12 +406,15 @@ MainWindow::MessageReceived(BMessage* msg)
 			fMuted = msg->GetBool("mute", false);
 			ApplyVolume();
 			break;
-		case kMsgTuneAt:
-			if (fCurR >= 0) Tune(fCurR, msg->GetInt32("station", 0));
+		case kMsgTuneAt: {
+			int ri = msg->GetInt32("receiver", -1), si = msg->GetInt32("station", -1);
+			if (ri >= 0 && ri < (int)fReceivers.size() && si >= 0 && si < (int)fReceivers[ri].stations.size())
+				Tune(ri, si);
 			break;
+		}
 		case kMsgListClick: {
 			StationItem* it = (StationItem*)fList->ItemAt(msg->GetInt32("index", -1));
-			if (it == NULL) break;
+			if (it == NULL || it->receiver < 0) break;
 			if (msg->GetBool("location", false)) {
 				fFilter = fFilter == it->receiver ? -1 : it->receiver;
 				RenderList();
@@ -355,7 +427,12 @@ MainWindow::MessageReceived(BMessage* msg)
 			break;
 		case kMsgSearchEnter: {
 			StationItem* it = (StationItem*)fList->ItemAt(0);
-			if (it != NULL) Tune(it->receiver, it->station);
+			if (it == NULL || it->receiver < 0) break;
+			if (msg->GetBool("focus", false)) { // arrow down: into the table
+				fList->MakeFocus(true);
+				fList->Select(0);
+			} else
+				Tune(it->receiver, it->station);
 			break;
 		}
 		default:

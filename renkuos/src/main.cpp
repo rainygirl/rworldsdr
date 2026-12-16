@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "MainWindow.h"
+#include "Views.h"
 
 static const char* kSignature = "application/x-vnd.RWorldSDR";
 
@@ -44,7 +45,9 @@ public:
 	{
 		std::vector<Receiver> receivers;
 		std::string error;
-		LoadReceivers(FindData(), receivers, error);
+		std::string data = FindData();
+		LoadReceivers(data, receivers, error);
+		Theme::LoadFlags(data.substr(0, data.rfind('/') + 1) + "flags.bin");
 		(new MainWindow(receivers, error))->Show();
 	}
 };

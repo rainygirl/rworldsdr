@@ -20,3 +20,7 @@ It appears in Deskbar's Applications menu as **R WorldSDR**.
 `tools/cross-build.sh x86_64|x86_gcc2|arm64` cross-compiles `dist/<arch>/` with
 Docker; the pkgman recipe `rworldsdr` attaches the resources and packages
 it. `./install.sh` installs a local build into `~/config/non-packaged` instead.
+
+The window follows the web page: the same colours, the Doto and Geist fonts
+(`fonts/`, installed with the package) and country flags (`data/flags.bin`).
+`tools/make-fonts.py` and `tools/make-flags.py` regenerate them.

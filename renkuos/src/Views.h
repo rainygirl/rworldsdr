@@ -1,9 +1,11 @@
 #ifndef WEBSDR_VIEWS_H
 #define WEBSDR_VIEWS_H
 
+#include <Font.h>
 #include <ListItem.h>
 #include <ListView.h>
 #include <String.h>
+#include <TextView.h>
 #include <View.h>
 
 #include <string>
@@ -16,15 +18,29 @@ enum {
 	kMsgBand = 'band',        // "band": string
 	kMsgPlayStop = 'plst',
 	kMsgVolume = 'volu',      // "level": int32 0..12, "mute": bool
-	kMsgTuneAt = 'tuat',      // "station": int32 (index in the current receiver)
+	kMsgTuneAt = 'tuat',      // "receiver", "station": int32
 	kMsgListClick = 'lscl',   // "index": int32 row, "location": bool
+	kMsgSearch = 'srch',      // search text changed
+	kMsgSearchEnter = 'srEn',
 };
 
-// The glowing radio display: band, seven-segment frequency, station, RDS or
-// schedule line, status, SIG/L/R meters, and the band/play/volume controls.
+// The page's colours and fonts (Geist and Doto, installed by the package;
+// system fonts when they are missing)
+namespace Theme {
+extern const rgb_color kBg, kPanel, kInk, kMute, kLine, kAcc, kVfd;
+BFont Geist(float size, int weight = 400);
+BFont Doto(float size, int weight = 800);
+// country flag (16 x 12, alpha), NULL when unknown
+const BBitmap* Flag(const std::string& cc);
+void LoadFlags(const std::string& path);
+}
+
+// The glowing VFD: seven-segment frequency, ST/RDS/unit, SIG/L/R meters,
+// station name, RDS or schedule line, status, and the play/band/volume controls.
 class PanelView : public BView {
 public:
 	PanelView();
+	~PanelView();
 
 	void SetFrequency(const std::string& digits, const char* unit);
 	void SetStation(const std::string& name);
@@ -41,20 +57,29 @@ public:
 	void FrameResized(float w, float h);
 
 private:
-	void DrawDigits(BPoint origin, float scale);
-	void DrawMeter(BPoint origin, const char* label, int lit, rgb_color on);
-	BRect BandRect(int i);
-	BRect PlayRect();
-	BRect MuteRect();
-	BRect VolumeRect();
+	void Changed();
+	void Render();
+	void LayoutParts(float w, float h);
+	void DrawParts(BView* v, bool glow);
+	void DrawSegments(BView* v, bool glow);
 
 	std::string fDigits, fUnit, fStation, fText, fStatus, fBand;
-	bool fRds, fPlaying, fFm, fMuted;
+	bool fRds, fPlaying, fFm, fMuted, fDirty;
 	int fSignal, fLeft, fRight, fVolume;
+
+	BBitmap* fLayer;     // background and unlit parts
+	BBitmap* fMask;      // glowing parts, white on black
+	BBitmap* fOut;       // composed
+	std::vector<uint32> fBg;
+	int fW, fH;
+	// layout
+	BPoint fSeg, fMeters, fText0;
+	float fUnitX, fTextW, fBandW;
+	BRect fPlay, fBands[3], fMute, fBars;
 };
 
-// Scrolling waterfall of the receiver's window with the station names of the
-// current receiver underneath; clicking a name tunes to it.
+// The tuning dial: station labels on top, the waterfall, and the frequency
+// scale with the orange pointer. Clicking a label tunes to it.
 class WaterfallView : public BView {
 public:
 	WaterfallView();
@@ -62,46 +87,109 @@ public:
 
 	void AddRow(const float* db, size_t count, double cf, double sr);
 	void Clear();
-	// labels: frequencies (Hz) and names of the current receiver's stations
-	void SetLabels(const std::vector<double>& freqs, const std::vector<std::string>& names, int current);
+	// expected window while no spectrum has arrived
+	void SetRange(double cf, double sr, bool fm);
+	void SetMessage(const char* text);
+	// labels of one receiver: frequency (Hz, <0 = hide), name; current = tuned station or -1
+	void SetLabels(int receiver, const std::vector<double>& freqs, const std::vector<std::string>& names,
+		int current, double bandwidth);
 
 	void Draw(BRect update);
 	void MouseDown(BPoint where);
 
 private:
-	float XOf(double f);
+	double Lo();
+	double Hi();
 
 	BBitmap* fBitmap;
 	int fRows;
 	float fFloor;
-	double fCf, fSr;
+	double fCf, fSr, fNomCf, fNomSr, fBw;
+	bool fFm;
+	std::string fMessage;
+	int fReceiver;
 	std::vector<double> fFreqs;
 	std::vector<std::string> fNames;
-	std::vector<BRect> fHit;
+	struct Hit { float a, b; int station; };
+	std::vector<Hit> fHits;
 	int fCurrent;
 };
 
-// One row of the station table
+// The search box: icon, text, inline completion, station count
+class SearchText : public BTextView {
+public:
+	SearchText();
+	void Draw(BRect update);
+	void KeyDown(const char* bytes, int32 count);
+	void MakeFocus(bool focus = true);
+	void InsertText(const char* text, int32 length, int32 offset, const text_run_array* runs);
+	void DeleteText(int32 from, int32 to);
+
+	std::string suggestion;
+};
+
+class SearchView : public BView {
+public:
+	SearchView();
+	const char* Text();
+	void SetText(const char* text);
+	void SetCount(const std::string& count);
+	void SetSuggestion(const std::string& full);
+	void MakeFocus(bool focus = true);
+
+	void Draw(BRect update);
+	void FrameResized(float w, float h);
+	void MouseDown(BPoint where);
+
+private:
+	SearchText* fText;
+	std::string fCount;
+};
+
+// One row of the station table (an empty table shows one row with a message)
 class StationItem : public BListItem {
 public:
 	StationItem(int receiver, int station, const std::string& freq, const char* unit,
-		const std::string& name, const std::string& desc, const std::string& where,
+		const std::string& name, const std::string& nameCc, const std::string& desc,
+		const std::string& where, const std::string& whereCc, const std::string& match,
 		bool filtered, bool playing);
+	explicit StationItem(const std::string& message);
 
 	void DrawItem(BView* owner, BRect frame, bool complete);
 	void Update(BView* owner, const BFont* font);
 
 	int receiver, station;
-	std::string freq, unit, name, desc, where;
+	std::string freq, unit, name, nameCc, desc, where, whereCc, match, message;
 	bool filtered, playing;
 };
 
 class StationListView : public BListView {
 public:
 	StationListView();
+	void Draw(BRect update);
 	void MouseDown(BPoint where);
+	void MouseUp(BPoint where);
+	void MouseMoved(BPoint where, uint32 transit, const BMessage* drag);
 	void KeyDown(const char* bytes, int32 count);
-	static float LocationWidth(float total);
+	void MessageReceived(BMessage* message);
+	using BListView::ScrollTo;
+	void ScrollTo(BPoint where);
+	void FrameResized(float w, float h);
+
+	int32 Hover() const { return fHover; }
+	// column starts, as the page's table lays them out
+	static float NameX(float) { return 105; }
+	static float DescX(float width) { return width * 0.457f; }
+	static float WhereX(float width) { return width * 0.732f; }
+
+private:
+	float MaxScroll();
+	BRect Thumb();
+	void ScrollClamped(float y);
+
+	int32 fHover;
+	bool fDragging;
+	float fDragOffset;
 };
 
 #endif

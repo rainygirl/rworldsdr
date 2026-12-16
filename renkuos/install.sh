@@ -17,10 +17,13 @@ else
 	chmod +x "$BIN"
 	mimeset -f "$BIN"
 fi
-APPS=$HOME/config/non-packaged/apps/RWorldRadio\ WebSDR
+APPS="$HOME/config/non-packaged/apps/R WorldSDR"
 mkdir -p "$APPS/data"
 cp "$BIN" "$APPS/R WorldSDR"
-cp data/receivers.json "$APPS/data/"
+cp data/receivers.json data/flags.bin "$APPS/data/"
+FONTS=$HOME/config/non-packaged/data/fonts/ttfonts
+mkdir -p "$FONTS"
+for f in fonts/*.ttf; do cp "$f" "$FONTS/RWorldSDR-$(basename "$f")"; done
 mimeset -f "$APPS/R WorldSDR"
 MENU=/boot/system/non-packaged/data/deskbar/menu/Applications
 mkdir -p "$MENU"

@@ -108,4 +108,6 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 
 ## 라이선스
 
-MIT. [LICENSE](LICENSE)를 보세요.
+MIT. [LICENSE](LICENSE)를 보세요. RenkuOS 앱에는 웹 페이지와 같은 폰트 Doto와
+Geist(SIL Open Font License 1.1, `renkuos/fonts/`)와 퍼블릭 도메인인
+[region-flags](https://github.com/googlefonts/noto-emoji/tree/main/third_party/region-flags) 국기 이미지가 들어 있습니다.
