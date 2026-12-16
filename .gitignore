@@ -1,0 +1,13 @@
+# local notes
+AGENTS.md
+# built artefacts (attached to GitHub releases instead)
+/R WorldSDR.app/
+/renkuos/dist/
+/renkuos/*.rsrc
+/renkuos/rworldsdr
+# test VM, raw scan results and downloaded source lists
+/renkuos/vm/
+/src/data/scan/
+/src/data/dl/
+__pycache__/
+.DS_Store

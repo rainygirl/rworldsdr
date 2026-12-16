@@ -1,0 +1,12 @@
+http://sdrmaarssen.nl:8073
+http://profmopenwebrx.duckdns.org:8073
+http://6k2fsu.tplinkdns.com:7373
+https://gids.nl:8073
+http://f1riv.freeboxos.fr:8073
+https://owr.mine.nu
+http://radarmaarssen.nl:8073
+https://sdr.fomitchev.net
+http://loganswl.hopto.org:8070
+https://vosrx.nl
+http://sv1cmg.no-ip.org:8073
+http://zayne-lfhome.7766.org:58073

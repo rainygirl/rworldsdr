@@ -1,0 +1,17 @@
+sigmasdr.ddns.net:8073 10
+n9sac.ham-radio-op.net:8073 10
+kb5ag.ddns.net:8074 10
+kiwisdr2.sdrutah.org:8074 10
+sdr.k9mq.com:8073 10
+porky.dahlbros.net:8073 10
+174.101.219.87:8073 10
+greatlakesreceiver.hopto.me:8073 10
+sdr-amradioantennas.com:8071 9
+sdr.ironstonerange.com:8074 9
+106.69.127.158:8073 9
+60.241.69.193:8073 9
+g8ure.ddns.net:8073 9
+44.31.191.63:8073 9
+kiwi.770net.de:8073 9
+82.139.82.247:8073 9
+82.69.125.202:8073 9

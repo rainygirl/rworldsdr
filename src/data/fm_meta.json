@@ -1,0 +1,134 @@
+{
+"http://109.115.114.179": [
+"spoltore",
+"IT",
+"Spoltore (Pescara), Italy",
+"Abruzzo"
+],
+"http://185.138.197.168:8073": [
+"kingswinford",
+"GB",
+"Kingswinford, UK",
+"West Midlands"
+],
+"http://46.232.212.142:8074": [
+"gorlice",
+"PL",
+"Gorlice, Poland",
+"Lesser Poland"
+],
+"http://62.194.22.38:8073": [
+"gelderland",
+"NL",
+"Nijmegen area, Netherlands",
+"Gelderland"
+],
+"http://81.242.146.94:8073": [
+"vielsalm",
+"BE",
+"Vielsalm, Belgium",
+"Ardennes · Belgian + German stations"
+],
+"http://cb1jwd.dynu.net:8073": [
+"delfzijl",
+"NL",
+"Delfzijl, Netherlands",
+"Groningen · Dutch + German stations"
+],
+"http://da1vid.ipv64.net:8074": [
+"dortmund",
+"DE",
+"Dortmund, Germany",
+"Ruhr"
+],
+"http://lighttux.spdns.eu:6166": [
+"pforzheim",
+"DE",
+"Pforzheim, Germany",
+"Baden-Württemberg"
+],
+"http://noradio86.ddns.net:8074": [
+"smarves",
+"FR",
+"Smarves (Poitiers), France",
+"Nouvelle-Aquitaine"
+],
+"http://sdr.l0c4l.net:8073": [
+"paderborn",
+"DE",
+"Paderborn, Germany",
+"East Westphalia"
+],
+"http://sdr.pi4utr.nl:8073": [
+"utrecht",
+"NL",
+"Utrecht, Netherlands",
+"Central Netherlands"
+],
+"http://ta2om.mywire.org:8073": [
+"ankara2",
+"TR",
+"Ankara (TA2OM), Turkey",
+"Central Anatolia"
+],
+"http://www.dc5dm.de/webrx": [
+"deuz",
+"DE",
+"Deuz (Siegerland), Germany",
+"South Westphalia"
+],
+"https://1.websdr.jestok.com": [
+"olsztyn",
+"PL",
+"Olsztyn, Poland",
+"Warmia"
+],
+"https://ea7cl-sdr.duckdns.org:8443": [
+"malaga-fm",
+"ES",
+"Málaga, Spain",
+"Andalusia"
+],
+"https://hydra-cloud.synology.me:8073": [
+"merkelbeek",
+"NL",
+"Merkelbeek, Netherlands",
+"Limburg · Dutch, Belgian + German stations"
+],
+"https://pulsardx.nl": [
+"beuningen",
+"NL",
+"Beuningen, Netherlands",
+"Gelderland"
+],
+"https://rx.oh6ah.fi": [
+"seinajoki",
+"FI",
+"Seinäjoki, Finland",
+"South Ostrobothnia"
+],
+"https://sdr2.pmr.si": [
+"zirovnica",
+"SI",
+"Žirovnica, Slovenia",
+"Upper Carniola"
+],
+"http://185.230.119.204:8073": [
+"laupen",
+"CH",
+"Laupen, Switzerland",
+"Bern · Wikipedia names"
+],
+"https://sdr.pulsraider.com": [
+"miribel",
+"FR",
+"Miribel (Lyon), France",
+"Auvergne-Rhône-Alpes"
+],
+"https://rf.siritech.net": [
+"bangalore",
+"IN",
+"Bengaluru, India",
+"Karnataka"
+]
+}

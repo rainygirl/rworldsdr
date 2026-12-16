@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R WorldSDR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@600;800&family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet bench receiver, clinical and exact
+   IDEA: the tuning scale of a hi-fi tuner, with the live band drawn on it
+   PICTURE: a scrolling waterfall, station ticks, an orange pointer
+   COLOUR and TYPE: aluminium, black ink, orange pointer; Geist
+   LAYOUT: one screen; FM/AM/SW toggle, glowing VFD readout, waterfall fixed, station table scrolls */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f6f6f7,#1d1f22);--ink:light-dark(#101214,#ececee);--mute:light-dark(#5d6168,#9a9ea6);--line:light-dark(#c9cbcf,#33363b);--acc:#ff4f00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif}
+.band{height:100dvh;display:flex;flex-direction:column;padding:clamp(14px,2.5vw,28px) clamp(10px,1.5vw,18px);max-width:1240px;margin:0 auto}
+.band>*{flex:none}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.05;margin:0 0 6px;font-weight:700;text-wrap:balance}
+.sub{color:var(--mute);margin:0}
+a{color:inherit}
+.vfd{--v:#6ff5e0;--glow:0 0 3px rgba(111,245,224,.9),0 0 12px rgba(111,245,224,.45);--off:rgba(111,245,224,.07);position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:22px;align-items:center;padding:16px 20px;background:radial-gradient(120% 140% at 30% 20%,#0f2321,#050b0b 70%);border:1px solid #23302f;box-shadow:inset 0 0 0 4px #0a0f0f,inset 0 0 30px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.04);color:var(--v);overflow:hidden}
+.vfd::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px),linear-gradient(160deg,rgba(255,255,255,.06),transparent 40%)}
+.seg{display:flex;align-items:flex-end;gap:8px}
+.seg svg{height:clamp(44px,7vw,60px);width:auto;overflow:visible}
+.seg .on{fill:var(--v);filter:drop-shadow(0 0 2px rgba(111,245,224,.9)) drop-shadow(0 0 8px rgba(111,245,224,.5))}
+.seg .off{fill:var(--off)}
+.unit{font:800 13px/1 Doto,monospace;letter-spacing:.08em;text-shadow:var(--glow);padding-bottom:4px}
+.unit i{display:block;font-style:normal;margin-bottom:6px;color:var(--off);text-shadow:none}
+.unit i.lit{color:var(--v);text-shadow:var(--glow)}
+.dm{font-family:Doto,ui-monospace,monospace;font-weight:800;text-shadow:var(--glow);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.ps{font-size:clamp(24px,3.2vw,34px);line-height:1.05;text-transform:uppercase}
+.rt{font-size:16px;opacity:.85;margin-top:4px}
+.status{font:600 13px/1.3 Doto,monospace;opacity:.6;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side{display:grid;gap:10px;justify-items:end}
+.bars{display:flex;align-items:flex-end;gap:2px;height:26px;cursor:pointer;padding:0 2px;outline-offset:3px}
+.bars i{width:7px;background:var(--off)}
+.bars:focus-visible{outline:2px solid var(--v)}
+.sig{display:flex;gap:2px;margin-top:8px;align-items:center;font:800 10px/1 Doto,monospace;color:var(--v);opacity:.8}
+.sig i{width:9px;height:4px;background:var(--off)}
+.sig i.lit{background:var(--v);box-shadow:var(--glow)}
+.sig.lv{margin-top:3px}
+.dial{display:flex;flex-direction:column}
+.bandsel{display:flex;border:1px solid #2a3a39}
+.bandsel button{height:44px;min-width:44px;padding:0 10px;border:0;background:#081110;color:rgba(111,245,224,.35);font:800 15px/1 Doto,monospace;letter-spacing:.05em}
+.bandsel button+button{border-left:1px solid #2a3a39}
+.bandsel button[aria-pressed=true]{color:var(--v);text-shadow:var(--glow);background:#0d1b1a}
+.fq small{color:var(--mute);font-weight:400;font-size:12px;margin-left:3px}
+.ds small{opacity:.8}
+.bars i.lit{background:var(--v);box-shadow:var(--glow)}
+.ctl{display:flex;gap:8px;align-items:center;width:100%}
+.side .ctl .bars{flex:1;justify-content:flex-start;height:30px}
+.side .ctl .bars i{flex:1;max-width:10px}
+button{font:inherit;color:inherit;cursor:pointer}
+.ib{width:44px;height:44px;display:grid;place-items:center;border:1px solid #2a3a39;background:#081110;color:var(--v);padding:0}
+.ib svg{width:20px;height:20px;fill:currentColor;filter:drop-shadow(0 0 3px rgba(111,245,224,.8))}
+.ib:hover{background:#0d1b1a}
+button:focus-visible,input:focus-visible{outline:2px solid var(--v);outline-offset:2px}
+input[type=range]{accent-color:var(--v);width:110px;height:44px}
+.fig{position:relative;height:124px;margin-top:12px;background:#0d0e10;border:1px solid var(--line);overflow:hidden}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.list{flex:1;min-height:0;overflow:auto;margin-top:14px;border:1px solid var(--line);background:var(--panel)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{position:sticky;top:0;z-index:1;background:var(--panel);text-align:left;font-weight:500;font-size:13px;color:var(--mute);padding:8px 12px;border-bottom:1px solid var(--line)}
+td{padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:light-dark(#eceef0,#25282c)}
+tbody tr:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.list{margin-top:8px}
+.search{position:relative;margin-top:12px;display:flex;align-items:center;border:1px solid var(--line);background:var(--panel)}
+.search svg{position:absolute;left:12px;width:18px;height:18px;fill:none;stroke:var(--mute);stroke-width:2;pointer-events:none}
+.search input,.search .ghost{font:16px/1.2 Geist,system-ui,sans-serif;padding:12px 90px 12px 40px;width:100%;border:0;margin:0}
+.search input{position:relative;background:transparent;color:var(--ink);outline:none}
+.search:focus-within{border-color:var(--acc)}
+.search .ghost{position:absolute;inset:0;color:var(--mute);opacity:.55;white-space:pre;overflow:hidden;pointer-events:none}
+.search .ghost b{visibility:hidden;font-weight:400}
+.search .cnt{position:absolute;right:12px;font-size:13px;color:var(--mute);pointer-events:none}
+.search input::-webkit-search-cancel-button{display:none}
+mark{background:none;color:var(--acc)}
+.empty td{color:var(--mute);cursor:default;text-align:center;padding:24px}
+tbody tr[aria-selected=true]{background:light-dark(#ffe6da,#3a2218)}
+tbody tr[aria-selected=true] .fq{color:var(--acc)}
+.fq{text-align:right;font-variant-numeric:tabular-nums;font-weight:500;width:1%}
+td.nm{font-weight:700}
+td.ds,td.rx{color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.list.one .rx{display:none}
+td.rx{cursor:pointer}
+td.rx:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+td.rx.on{color:var(--acc)}
+.note{font-size:12px;color:var(--mute);margin:8px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:600px){.vfd{grid-template-columns:minmax(0,1fr);gap:10px}.dial{flex-direction:row;align-items:flex-end;gap:16px}.dial .sig#sig{margin-top:0}.meters{padding-bottom:6px;margin-left:auto}.side{justify-items:start;grid-auto-flow:column;align-items:center}.ds{display:none}}
+</style>
+</head>
+<body>
+<div class="band">
+  <div class="vfd">
+    <div class="dial"><div class="seg"><svg id="seg" viewBox="0 0 208 54" aria-label="Frequency"></svg><div class="unit"><i id="ind-st">ST</i><i id="ind-rds">RDS</i><span id="unit">MHz</span></div></div><div class="meters"><div class="sig" id="sig" aria-label="Signal strength">SIG&nbsp;</div><div class="sig lv" id="lvL" aria-label="Left audio level">L&nbsp;&nbsp;&nbsp;</div><div class="sig lv" id="lvR" aria-label="Right audio level">R&nbsp;&nbsp;&nbsp;</div></div></div>
+    <div><div class="dm ps" id="ps">FM RADIO</div><div class="dm rt" id="rt">SELECT A STATION</div><div class="status" id="status">Not connected</div></div>
+    <div class="side">
+      <div class="ctl">
+        <button class="ib" id="pp" aria-label="Play"></button>
+        <div class="bandsel" id="bandsel" role="group" aria-label="Band"><button data-b="FM" aria-pressed="true">FM</button><button data-b="AM" aria-pressed="false">AM</button><button data-b="SW" aria-pressed="false">SW</button></div>
+      </div>
+      <div class="ctl">
+        <button class="ib" id="mute" aria-label="Mute"></button>
+        <div class="bars" id="bars" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="12"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="fig"><canvas id="cv"></canvas></div>
+
+  <div class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg><div class="ghost" id="ghost"></div><input id="q" type="search" placeholder="Search stations, genres, places, frequency" autocomplete="off" spellcheck="false" aria-label="Search stations"><span class="cnt" id="cnt"></span></div>
+  <div class="list" id="list"><table><tbody id="grid"></tbody></table></div>
+</div>
+
+<script>
+{
+/*RECEIVERS*/
+
+/*ADPCM*/
+
+
+const $ = id => document.getElementById(id);
+const flag = cc => String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397 + c.charCodeAt(0)));
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let view = null, live = null; // null view = all receivers; // receiver shown / receiver connected
+let ws = null, ac = null, gain = null, playAt = 0, cfg = {}, curProfile = null, cur = null, fftComp = 'adpcm', audComp = 'adpcm';
+let mySwitch = 0, kwf = null, kka = null, kiw = {bw: 30e6, zmax: 14, rate: 12000, codec: null};
+let prevPi = null, fft = null, hdCodec = new Adpcm(), lowCodec = new Adpcm(), meta = {}, metaFrom = 0;
+
+// ---- receiver tabs / station grid ----
+let band = 'FM';
+const isFM = s => s.band === 'FM';
+const fmt = f => f >= 30e6 ? (f / 1e6).toFixed(1) : String(Math.round(f / 1e3));
+const unitOf = s => isFM(s) ? 'MHz' : 'kHz';
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
+function onAir(s, d = new Date()) {
+  // shortwave rows follow the EiBi schedule (UTC); others are always on
+  if (!s.sched) return {name: s.name, desc: s.desc, cc: s.cc};
+  const m = d.getUTCHours() * 60 + d.getUTCMinutes(), wd = (d.getUTCDay() + 6) % 7 + 1;
+  for (const [a, b, days, name, desc, cc] of s.sched) {
+    const inT = a < b ? m >= a && m < b : (m >= a || m < b);
+    const inD = !/^[1-7]+$/.test(days) || days.includes(String(wd));
+    if (inT && inD) return {name, cc, desc: `${desc} · ${hhmm(a)}-${hhmm(b)} UTC`};
+  }
+  return null;
+}
+const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const ALL = RECEIVERS.flatMap(r => r.stations.map((s, i) => ({r, s, i, key: norm([s.name, s.desc, r.place, fmt(s.f), ...(s.sched || []).map(e => e[3] + ' ' + e[4])].join(' '))}))).sort((a, b) => a.s.f - b.s.f);
+let shown = ALL;
+function hl(text, q) {
+  if (!q) return esc(text);
+  const k = norm(text).indexOf(q);
+  return k < 0 ? esc(text) : esc(text.slice(0, k)) + '<mark>' + esc(text.slice(k, k + q.length)) + '</mark>' + esc(text.slice(k + q.length));
+}
+function suggest(raw) {
+  // inline completion: first station name that starts with what was typed
+  const q = norm(raw);
+  if (!q) return null;
+  for (const x of ALL) { if (x.s.band !== band) continue; const o = onAir(x.s); if (o && norm(o.name).startsWith(q)) return raw + o.name.slice(raw.length); }
+  return null;
+}
+const CN = new Intl.DisplayNames(['en'], {type: 'region'}), SHORT = {US: 'USA', GB: 'UK'};
+const where = r => r.place.split(',')[0] + ', ' + (SHORT[r.cc] || CN.of(r.cc));
+let rxFilter = null; // receiver picked by clicking its location
+function renderGrid() {
+  const raw = $('q').value, q = norm(raw.trim());
+  const terms = q.split(/\s+/).filter(Boolean);
+  const now = new Date();
+  const inBand = ALL.filter(x => x.s.band === band).map(x => ({...x, on: onAir(x.s, now)})).filter(x => x.on && (!rxFilter || x.r === rxFilter));
+  shown = terms.length ? inBand.filter(x => terms.every(t => norm([x.on.name, x.on.desc, where(x.r), x.r.place, fmt(x.s.f)].join(' ')).includes(t))) : inBand;
+  // name matches first when searching
+  if (terms.length) shown = [...shown].sort((a, b) => (norm(b.on.name).startsWith(terms[0]) - norm(a.on.name).startsWith(terms[0])) || (norm(b.on.name).includes(terms[0]) - norm(a.on.name).includes(terms[0])) || a.s.f - b.s.f);
+  const t0 = terms[0] || '';
+  $('grid').innerHTML = shown.length ? shown.map(({r, s, i, on}) =>
+    `<tr tabindex="0" data-r="${RECEIVERS.indexOf(r)}" data-i="${i}" aria-selected="${s === cur}"><td class="fq">${fmt(s.f)}<small>${unitOf(s)}</small></td><td class="nm">${s.band !== 'FM' && on.cc ? flag(on.cc) + ' ' : ''}${hl(on.name, t0)}</td><td class="ds">${hl(on.desc, t0)}</td><td class="rx${r === rxFilter ? ' on' : ''}" title="${r === rxFilter ? 'Show all locations' : 'Show only ' + esc(r.place)}">${flag(r.cc)} ${hl(where(r), t0)}</td></tr>`).join('')
+    : `<tr class="empty"><td colspan="4">${terms.length ? 'No stations match' : 'Nothing on air in this band right now'}</td></tr>`;
+  $('cnt').textContent = (terms.length ? `${shown.length} / ${inBand.length}` : `${inBand.length} ${band === 'SW' ? 'on air now' : 'stations'}`) + (rxFilter ? ' · ' + rxFilter.place.split(',')[0] : '');
+  const sug = suggest(raw);
+  $('ghost').innerHTML = sug && raw ? '<b>' + esc(raw) + '</b>' + esc(sug.slice(raw.length)) : '';
+  const sel = $('grid').querySelector('[aria-selected=true]'); if (sel) sel.scrollIntoView({block: 'nearest'});
+}
+$('q').addEventListener('input', renderGrid);
+$('q').addEventListener('keydown', e => {
+  const sug = suggest($('q').value);
+  if ((e.key === 'Tab' || e.key === 'ArrowRight') && sug && sug !== $('q').value && $('q').selectionStart === $('q').value.length) {
+    e.preventDefault(); $('q').value = sug; renderGrid();
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); const x = shown[0]; if (x) tune(x.r, x.s);
+  } else if (e.key === 'Escape') {
+    $('q').value = ''; renderGrid();
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault(); const f = $('grid').querySelector('tr[data-r]'); if (f) f.focus();
+  }
+});
+$('grid').addEventListener('keydown', e => {
+  const tr = e.target.closest('tr'); if (!tr) return;
+  if (e.key === 'ArrowDown' && tr.nextElementSibling) { e.preventDefault(); tr.nextElementSibling.focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); (tr.previousElementSibling || $('q')).focus(); }
+});
+const pick = e => {
+  const b = e.target.closest('tr[data-r]'); if (!b) return;
+  if (e.type === 'click' && e.target.closest('td.rx')) { // location: toggle filter
+    const r = RECEIVERS[+b.dataset.r]; rxFilter = rxFilter === r ? null : r; renderGrid(); return;
+  }
+  { const r = RECEIVERS[+b.dataset.r]; tune(r, r.stations[+b.dataset.i]); } };
+$('grid').addEventListener('click', pick);
+$('grid').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e); } });
+const ICON = {
+  play: '<svg viewBox="0 0 20 20"><path d="M5 3l12 7-12 7z"/></svg>',
+  stop: '<svg viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12"/></svg>',
+  spk: '<svg viewBox="0 0 20 20"><path d="M2 7h4l5-4v14l-5-4H2z"/><path d="M13.5 6.5a5 5 0 010 7M15.5 4.5a8 8 0 010 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+  mute: '<svg viewBox="0 0 20 20"><path d="M2 7h4l5-4v14l-5-4H2z"/><path d="M13 7l5 6M18 7l-5 6" stroke="currentColor" stroke-width="1.8"/></svg>'
+};
+let last = null, muted = false, volN = 8;
+function setVol() {
+  if (gain) gain.gain.value = muted ? 0 : 1.5 * (volN / 12) ** 1.6;
+  $('mute').innerHTML = muted || !volN ? ICON.mute : ICON.spk; $('mute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+  $('bars').querySelectorAll('i').forEach((b, i) => b.classList.toggle('lit', !muted && i < volN));
+  $('bars').setAttribute('aria-valuenow', volN);
+}
+function setPP() { const on = !!cur; $('pp').innerHTML = on ? ICON.stop : ICON.play; $('pp').setAttribute('aria-label', on ? 'Stop' : 'Play'); }
+$('pp').addEventListener('click', () => { if (cur) stop(); else { const t = last || {r: RECEIVERS[0], s: RECEIVERS[0].stations[0]}; tune(t.r, t.s); } });
+$('mute').addEventListener('click', () => { muted = !muted; setVol(); });
+$('bars').innerHTML = Array.from({length: 12}, (_, i) => `<i data-v="${i + 1}" style="height:${8 + i * 1.5}px"></i>`).join('');
+$('bars').addEventListener('click', e => {
+  // pick the nearest bar by x so the gaps are clickable too
+  const rc = $('bars').getBoundingClientRect(), n = Math.max(1, Math.min(12, Math.ceil((e.clientX - rc.left) / rc.width * 12)));
+  volN = n === volN && !muted ? n - 1 : n; muted = false; setVol();
+});
+$('bars').addEventListener('keydown', e => {
+  const d = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key];
+  if (d) { e.preventDefault(); volN = Math.max(0, Math.min(12, volN + d)); muted = false; setVol(); }
+});
+for (const id of ['sig', 'lvL', 'lvR']) $(id).insertAdjacentHTML('beforeend', '<i></i>'.repeat(12));
+// output level per channel: gain -> splitter -> analyser L/R (mono sources show on both)
+let anL = null, anR = null, lvBuf = new Float32Array(1024), lvHold = [0, 0];
+function levels() {
+  [[anL, 'lvL'], [anR, 'lvR']].forEach(([an, id], c) => {
+    let n = 0;
+    if (an && cur) {
+      an.getFloatTimeDomainData(lvBuf);
+      let pk = 0; for (const v of lvBuf) { const a = Math.abs(v); if (a > pk) pk = a; }
+      n = Math.max(0, Math.min(12, Math.round((20 * Math.log10(pk || 1e-9) + 48) / 4)));
+    }
+    lvHold[c] = Math.max(n, lvHold[c] - 0.35);
+    const k = Math.round(lvHold[c]);
+    $(id).querySelectorAll('i').forEach((b, i) => b.classList.toggle('lit', i < k));
+  });
+}
+function bars(n) { $('sig').querySelectorAll('i').forEach((b, i) => b.classList.toggle('lit', i < n)); }
+function setBand(b) {
+  band = b;
+  $('bandsel').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.b === b));
+  if (!cur) { showFreq(null); $('ps').textContent = b + ' RADIO'; }
+  renderGrid();
+}
+$('bandsel').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setBand(b.dataset.b); });
+setInterval(renderGrid, 60000); // shortwave schedules change by the minute
+// seven-segment frequency, unlit segments stay faintly visible
+const SEGS = {a:[5,0,18,5],b:[23,5,5,19],c:[23,30,5,19],d:[5,49,18,5],e:[0,30,5,19],f:[0,5,5,19],g:[5,24.5,18,5]};
+const DIG = {'0':'abcdef','1':'bc','2':'abged','3':'abgcd','4':'fgbc','5':'afgcd','6':'afgedc','7':'abc','8':'abcdefg','9':'abcdfg','-':'g',' ':''};
+function segDraw(txt) {
+  // up to 5 digits; a '.' lights the point after the digit before it
+  const ds = [], dp = [];
+  for (const ch of txt) { if (ch === '.') dp[ds.length - 1] = true; else ds.push(ch); }
+  while (ds.length < 5) { ds.unshift(' '); dp.unshift(false); }
+  let o = '', x = 0;
+  for (let k = 0; k < 5; k++) {
+    const lit = DIG[ds[k]] || '';
+    for (const [n, [sx, sy, w, h]] of Object.entries(SEGS)) o += `<rect class="${lit.includes(n) ? 'on' : 'off'}" x="${x + sx}" y="${sy}" width="${w}" height="${h}" rx="2"/>`;
+    o += `<rect class="${dp[k] ? 'on' : 'off'}" x="${x + 30}" y="48" width="5" height="6"/>`;
+    x += 40;
+  }
+  $('seg').innerHTML = `<g transform="skewX(-6) translate(6 0)">${o}</g>`;
+}
+function showFreq(s) { segDraw(s ? fmt(s.f) : '---.-'); $('unit').textContent = s ? unitOf(s) : (band === 'FM' ? 'MHz' : 'kHz'); }
+showFreq(0); bars(0); setPP(); setVol();
+renderGrid();
+
+function status(t) { $('status').textContent = t; }
+const isKiwi = r => r.type === 'kiwi';
+// KiwiSDR: each listener has its own zoom window over 0-30 MHz
+function kiwiView(f) {
+  const bw = kiw.bw;
+  if (f < 2e6) { const sr = bw / 16; return {id: 'k4', z: 4, cf: Math.max(sr / 2, 1.115e6), sr}; }
+  const sr = bw / 32, cf = Math.min(bw - sr / 2, Math.max(sr / 2, Math.round(f / 250e3) * 250e3));
+  return {id: 'k5@' + cf, z: 5, cf, sr};
+}
+// true when the receiver's current window already contains f: retune without switching band
+function covers(f) { return !!((curProfile || (live && live.locked)) && cfg.center_freq && cfg.samp_rate && Math.abs(f - cfg.center_freq) < cfg.samp_rate / 2 - (f > 30e6 ? 9e4 : 5e3)); }
+function profFor(r, f) {
+  if (isKiwi(r)) return r === live && kiw.view && covers(f) ? kiw.view : kiwiView(f);
+  let best = null, bd = 1e18;
+  for (const p of r.profiles) {
+    if (f < p.cf - p.sr / 2 + 9e4 || f > p.cf + p.sr / 2 - 9e4) continue;
+    const d = Math.abs(f - p.cf); if (d < bd) { bd = d; best = p; }
+  }
+  return best || r.profiles[0];
+}
+
+function tune(r, s) {
+  cur = s;
+  last = {r, s}; showFreq(s); setPP();
+  if (s.band !== band) setBand(s.band);
+  $('ps').textContent = (onAir(s) || s).name; $('rt').textContent = 'TUNING...';
+  $('ind-rds').classList.remove('lit'); $('ind-st').classList.toggle('lit', isFM(s));
+  prevPi = meta.pi; meta = {}; metaFrom = performance.now() + 1500;
+  if (!ac) {
+    ac = new AudioContext({sampleRate: 48000});
+    gain = ac.createGain(); gain.connect(ac.destination); setVol();
+    const up = ac.createGain(); up.channelCount = 2; up.channelCountMode = 'explicit'; up.channelInterpretation = 'speakers'; // mono -> L+R
+    const sp = ac.createChannelSplitter(2); gain.connect(up); up.connect(sp); anL = ac.createAnalyser(); anR = ac.createAnalyser(); anL.fftSize = anR.fftSize = 1024;
+    sp.connect(anL, 0); sp.connect(anR, 1);
+  }
+  ac.resume();
+  if (live !== r) { closeWs(); live = r; }
+  renderGrid();
+  if (!ws || ws.readyState > 1) connect(); else applyTune();
+}
+
+function closeWs() {
+  for (const w of [ws, kwf]) if (w) { w.onclose = w.onerror = w.onmessage = null; w.close(); }
+  ws = kwf = null; clearInterval(kka); fft = null; wfClear();
+}
+
+function connect() {
+  status(live.place + ': connecting...');
+  if (isKiwi(live)) return kiwiConnect();
+  ws = new WebSocket(live.ws);
+  ws.binaryType = 'arraybuffer';
+  curProfile = null; cfg = {};
+  ws.onopen = () => {
+    ws.send('SERVER DE CLIENT client=fmpicker type=receiver');
+    ws.send(JSON.stringify({type: 'connectionproperties', params: {output_rate: 12000, hd_output_rate: 48000}}));
+    status('Connected');
+    applyTune();
+  };
+  ws.onmessage = onMsg;
+  ws.onclose = () => status('Disconnected');
+  ws.onerror = () => status('Connection error (receiver offline or full)');
+}
+
+function applyTune() {
+  if (!cur || !ws || ws.readyState !== 1) return;
+  if (isKiwi(live)) return kiwiTune();
+  if (covers(cur.f) || live.locked) return sendDsp(); // locked: band is fixed by the operator
+  const p = profFor(live, cur.f);
+  if (p.id !== curProfile) {
+    curProfile = p.id; cfg.center_freq = null; fft = null; wfClear(); mySwitch = performance.now();
+    ws.send(JSON.stringify({type: 'selectprofile', params: {profile: p.id}}));
+    status('Switching band...');
+    return; // dsp is set once the new config arrives
+  }
+  sendDsp();
+}
+
+function sendDsp() {
+  if (!cfg.center_freq || !cur) return;
+  const bw = cur.mod === 'wfm' ? 75000 : 5000;
+  ws.send(JSON.stringify({type: 'dspcontrol', params: {offset_freq: Math.round(cur.f - cfg.center_freq), mod: cur.mod, low_cut: -bw, high_cut: bw, squelch_level: -150}}));
+  ws.send(JSON.stringify({type: 'dspcontrol', action: 'start'}));
+  hdCodec.reset(); lowCodec.reset(); playAt = 0;
+  if (!isFM(cur)) $('rt').textContent = (onAir(cur) || cur).desc || '';
+  status('Playing · ' + live.place + ' · ' + fmt(cur.f) + ' ' + unitOf(cur) + ' ' + cur.mod.toUpperCase());
+}
+
+function onMsg(e) {
+  if (typeof e.data === 'string') {
+    if (e.data[0] !== '{') return;
+    const j = JSON.parse(e.data), v = j.value;
+    if (j.type === 'config') {
+      if ('fft_compression' in v) fftComp = v.fft_compression;
+      if ('audio_compression' in v) audComp = v.audio_compression;
+      const changed = 'center_freq' in v && v.center_freq !== cfg.center_freq;
+      Object.assign(cfg, v);
+      if (changed) {
+        fft = null; wfClear();
+        if (cur && Math.abs(cur.f - cfg.center_freq) > cfg.samp_rate / 2 - 9e4) {
+          // during our own band switch the server may report intermediate configs: wait for ours
+          if (performance.now() - mySwitch > 10000) {
+            curProfile = null; // someone else moved the shared receiver
+            status('Another listener changed the band · click the station again to return');
+          }
+        } else { mySwitch = 0; sendDsp(); }
+      }
+    } else if (j.type === 'metadata' && v && cur && cur.band === 'FM' && performance.now() > metaFrom) {
+      // the server's RDS decoder keeps the previous station's data for a while: skip it
+      if (v.pi && v.pi === prevPi && performance.now() < metaFrom + 10000) return;
+      Object.assign(meta, v);
+      if (meta.ps && meta.ps.trim()) $('ind-rds').classList.add('lit');
+      $('rt').textContent = meta.radiotext || (meta.ps ? 'RDS ' + meta.ps.trim() : '') || meta.prog_type || '';
+    } else if (j.type === 'smeter') {
+      const db = 10 * Math.log10(v);
+      bars(Math.round(Math.max(0, Math.min(12, (db + 100) / 6))));
+    } else if (j.type === 'backoff') {
+      status('Receiver busy: ' + (v && v.reason || 'try again later'));
+    }
+    return;
+  }
+  const u = new Uint8Array(e.data), type = u[0], d = u.subarray(1);
+  if (type === 1) onFft(d);
+  else if (type === 4) play(audComp === 'adpcm' ? hdCodec.decodeSync(d) : new Int16Array(e.data.slice(1)), 48000);
+  else if (type === 2) play(audComp === 'adpcm' ? lowCodec.decodeSync(d) : new Int16Array(e.data.slice(1)), 12000);
+}
+
+function play(pcm, rate) {
+  if (!ac || !pcm.length) return;
+  const buf = ac.createBuffer(1, pcm.length, rate), ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = ac.createBufferSource(); src.buffer = buf; src.connect(gain);
+  const now = ac.currentTime;
+  if (playAt < now + 0.05 || playAt > now + 1.5) playAt = now + 0.3; // (re)build jitter buffer
+  src.start(playAt); playAt += buf.duration;
+}
+
+// ---- KiwiSDR client: SND (audio) + W/F (waterfall) sockets ----
+function kiwiConnect() {
+  const ts = Date.now(), base = 'ws://' + live.host + '/ws/kiwi/' + ts + '/';
+  curProfile = null; cfg = {}; kiw.view = null; kiw.bw = 30e6; kiw.zmax = 14; kiw.codec = new Adpcm(); kiw.codec.step = 7;
+  const open = (path, onopen, onmsg) => {
+    const w = new WebSocket(base + path); w.binaryType = 'arraybuffer';
+    w.onopen = () => { w.send('SET auth t=kiwi p='); w.send('SERVER DE CLIENT openwebrx.js ' + path); onopen(w); };
+    w.onmessage = onmsg; return w;
+  };
+  ws = open('SND', w => {
+    for (const m of ['SET AR OK in=12000 out=48000', 'SET squelch=0 param=0', 'SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50', 'SET compression=1', 'SET ident_user=fmpicker']) w.send(m);
+    status('Connected'); applyTune();
+  }, kiwiSnd);
+  ws.onclose = () => status('Disconnected');
+  ws.onerror = () => status('Connection error (receiver offline or full)');
+  kwf = open('W/F', w => {
+    for (const m of ['SET send_dB=1', 'SET maxdb=0 mindb=-100', 'SET wf_speed=3', 'SET wf_comp=0']) w.send(m);
+    kiwiZoom();
+  }, kiwiWf);
+  clearInterval(kka);
+  kka = setInterval(() => { for (const w of [ws, kwf]) if (w && w.readyState === 1) w.send('SET keepalive'); }, 5000);
+}
+function kiwiTune() {
+  if (!covers(cur.f)) { const v = kiw.view = kiwiView(cur.f); curProfile = v.id; fft = null; wfClear(); cfg.center_freq = v.cf; cfg.samp_rate = v.sr; kiwiZoom(); }
+  ws.send('SET mod=am low_cut=-4500 high_cut=4500 freq=' + (cur.f / 1e3).toFixed(3));
+  playAt = 0; $('rt').textContent = (onAir(cur) || cur).desc || '';
+  status('Playing · ' + live.place + ' · ' + fmt(cur.f) + ' ' + unitOf(cur) + ' AM');
+}
+function kiwiZoom() {
+  const v = kiw.view;
+  if (!kwf || kwf.readyState !== 1 || !v) return;
+  kwf.send('SET zoom=' + v.z + ' start=' + Math.round((v.cf - v.sr / 2) / kiw.bw * (1024 << kiw.zmax)));
+}
+function kiwiMsg(u, isWf) {
+  for (const kv of new TextDecoder().decode(u.subarray(4)).split(' ')) {
+    const [k, v = ''] = kv.split('=');
+    if (k === 'badp' && v !== '0') status('Receiver refused the connection' + (v === '5' ? ' (one connection per IP)' : ''));
+    else if (k === 'too_busy' && v !== '0') status('Receiver busy: all ' + v + ' channels in use');
+    else if (k === 'monitor') status('Receiver busy: all channels in use');
+    else if (k === 'down') status('Receiver is down');
+    else if (k === 'sample_rate') kiw.rate = Math.round(parseFloat(v)) || 12000;
+    else if (k === 'bandwidth' && isWf) { kiw.bw = +v || 30e6; if (cur && kiw.view) { kiw.view = kiwiView(cur.f); curProfile = kiw.view.id; } kiwiZoom(); }
+    else if (k === 'zoom_max' && isWf) { kiw.zmax = +v || 14; kiwiZoom(); }
+  }
+}
+function kiwiSnd(e) {
+  const u = new Uint8Array(e.data), tag = String.fromCharCode(u[0], u[1], u[2]);
+  if (tag === 'MSG') return kiwiMsg(u, false);
+  if (tag !== 'SND' || !cur) return;
+  const flags = u[3], sm = (u[8] << 8) | u[9], d = u.subarray(10);
+  bars(Math.round(Math.max(0, Math.min(12, (sm / 10 - 127 + 120) / 6))));
+  let pcm;
+  if (flags & 0x10) pcm = kiw.codec.decode(d);
+  else { const dv = new DataView(e.data, 10); pcm = new Int16Array(d.length >> 1); for (let i = 0; i < pcm.length; i++) pcm[i] = dv.getInt16(i * 2, !!(flags & 0x80)); }
+  play(pcm, kiw.rate);
+}
+function kiwiWf(e) {
+  const u = new Uint8Array(e.data), tag = String.fromCharCode(u[0], u[1], u[2]);
+  if (tag === 'MSG') return kiwiMsg(u, true);
+  if (tag !== 'W/F' || !cur || !curProfile) return;
+  const dv = new DataView(e.data), xb = dv.getUint32(4, true), z = dv.getUint32(8, true) & 0xffff, v = kiw.view;
+  if (z !== v.z) return;
+  cfg.samp_rate = v.sr; cfg.center_freq = xb / (1024 << kiw.zmax) * kiw.bw + v.sr / 2;
+  let b = u.subarray(16);
+  if ((dv.getUint32(8, true) >> 16) & 1) { // ADPCM-compressed row (8-bit output, 10 samples of padding)
+    const o = new Uint8Array(b.length * 2); let si = 0, pv = 0, k = 0;
+    for (const x of b) for (const n of [x & 15, x >> 4]) {
+      const st = STEP[si]; let d = st >> 3;
+      if (n & 1) d += st >> 2; if (n & 2) d += st >> 1; if (n & 4) d += st; if (n & 8) d = -d;
+      pv = Math.max(0, Math.min(255, pv + d)); si = Math.max(0, Math.min(88, si + IDX[n])); o[k++] = pv;
+    }
+    b = o.subarray(10);
+  }
+  const f = new Float32Array(b.length); for (let i = 0; i < f.length; i++) f[i] = b[i] - 255;
+  wfAdd(f);
+  if (!fft || fft.length !== f.length) fft = f; else for (let i = 0; i < f.length; i++) fft[i] = fft[i] * 0.7 + f[i] * 0.3;
+}
+
+// ---- waterfall (offscreen, one row per FFT frame) ----
+const WFW = 1024, WFH = 600, wf = document.createElement('canvas'); wf.width = WFW; wf.height = WFH;
+const wg = wf.getContext('2d'), row = wg.createImageData(WFW, 1);
+const PAL = [[0,0,20],[20,20,110],[30,90,200],[40,190,220],[120,230,120],[250,230,60],[255,120,20],[255,40,20],[255,255,255]];
+const LUT = new Uint8Array(256 * 3);
+for (let i = 0; i < 256; i++) {
+  const x = i / 255 * (PAL.length - 1), k = Math.min(PAL.length - 2, Math.floor(x)), t = x - k;
+  for (let c = 0; c < 3; c++) LUT[i*3+c] = PAL[k][c] + (PAL[k+1][c] - PAL[k][c]) * t;
+}
+let wfLo = -90, wfRows = 0;
+function wfClear() { wg.fillStyle = '#000014'; wg.fillRect(0, 0, WFW, WFH); wfRows = 0; }
+wfClear();
+function wfAdd(f) {
+  const N = f.length, col = new Float32Array(WFW);
+  for (let x = 0; x < WFW; x++) {
+    const i0 = Math.floor(x / WFW * N), i1 = Math.max(i0 + 1, Math.floor((x + 1) / WFW * N));
+    let m = -200; for (let i = i0; i < i1; i++) if (f[i] > m) m = f[i];
+    col[x] = m;
+  }
+  const srt = Array.from(col).sort((a, b) => a - b), lo = srt[Math.floor(WFW * 0.2)];
+  wfLo = wfRows ? wfLo * 0.95 + lo * 0.05 : lo; wfRows++;
+  const span = 50;
+  for (let x = 0; x < WFW; x++) {
+    const v = Math.max(0, Math.min(255, Math.round((col[x] - wfLo + 3) / span * 255)));
+    row.data[x*4] = LUT[v*3]; row.data[x*4+1] = LUT[v*3+1]; row.data[x*4+2] = LUT[v*3+2]; row.data[x*4+3] = 255;
+  }
+  wg.drawImage(wf, 0, 0, WFW, WFH - 1, 0, 1, WFW, WFH - 1);
+  wg.putImageData(row, 0, 0);
+}
+
+function onFft(d) {
+  let f;
+  if (fftComp === 'adpcm') {
+    const c = new Adpcm(), i16 = c.decode(d);
+    f = new Float32Array(i16.length - 10); for (let i = 0; i < f.length; i++) f[i] = i16[i + 10] / 100;
+  } else f = new Float32Array(d.slice().buffer);
+  if (!cfg.center_freq) return;
+  wfAdd(f);
+  if (!fft || fft.length !== f.length) fft = f; else for (let i = 0; i < f.length; i++) fft[i] = fft[i] * 0.7 + f[i] * 0.3;
+}
+
+function stop() {
+  closeWs();
+  if (ac) { ac.close(); ac = null; gain = null; anL = anR = null; }
+  cur = null; live = null;
+  renderGrid();
+  showFreq(0); bars(0); setPP(); $('ind-st').classList.remove('lit'); $('ind-rds').classList.remove('lit');
+  $('ps').textContent = last ? last.s.name : 'FM RADIO'; $('rt').textContent = 'STOPPED';
+  status('Not connected');
+}
+
+// ---- dial: labels, spectrum, waterfall, scale ----
+const cv = $('cv'), g = cv.getContext('2d');
+let hits = [], hitRx = null;
+function hitAt(e) {
+  const rc = cv.getBoundingClientRect(), px = e.clientX - rc.left, py = e.clientY - rc.top;
+  if (py > 30) return null;
+  let best = null, bd = 1e9;
+  for (const h of hits) if (px >= h.a && px <= h.b) { const d = Math.abs(px - (h.a + h.b) / 2); if (d < bd) { bd = d; best = h; } }
+  return best;
+}
+cv.addEventListener('click', e => { const h = hitAt(e); if (h) tune(hitRx, h.s); });
+cv.addEventListener('mousemove', e => { cv.style.cursor = hitAt(e) ? 'pointer' : ''; });
+const C = {ink: '#e8e9eb', mute: '#8b9098', line: '#3a3d42', acc: '#ff4f00'};
+function draw() {
+  levels();
+  const r = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * r || cv.height !== H * r) { cv.width = W * r; cv.height = H * r; }
+  g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
+  const idle = ALL.find(x => x.s.band === band && onAir(x.s));
+  const rx = live || (idle ? idle.r : RECEIVERS[0]), p = cur && live ? profFor(live, cur.f) : idle ? profFor(idle.r, idle.s.f) : rx.profiles[0];
+  const lbBand = cur && live ? cur.band : band;
+  const have = live && cfg.center_freq && fft;
+  const lo = have ? cfg.center_freq - cfg.samp_rate / 2 : p.cf - p.sr / 2, hi = have ? cfg.center_freq + cfg.samp_rate / 2 : p.cf + p.sr / 2;
+  const x = f => (f - lo) / (hi - lo) * W;
+  const top = 30, specB = top, scaleY = H - 24;
+  // waterfall
+  g.imageSmoothingEnabled = false;
+  const wh = Math.min(WFH, scaleY - specB);
+  if (have) g.drawImage(wf, 0, 0, WFW, wh, 0, specB, W, wh);
+  if (!fft) {
+    g.fillStyle = C.mute; g.font = '14px Geist, sans-serif'; g.textAlign = 'center';
+    g.fillText(live ? 'Waiting for waterfall...' : 'Pick a station to show the waterfall', W / 2, (specB + scaleY) / 2 + 5);
+  }
+  // scale
+  g.fillStyle = '#0d0e10'; g.fillRect(0, scaleY, W, H - scaleY);
+  g.strokeStyle = C.mute; g.fillStyle = C.mute; g.font = '12px Geist, sans-serif'; g.textAlign = 'center';
+  // nice tick spacing: label roughly every 90px
+  const span = hi - lo, want = span * 90 / Math.max(W, 1), mag = 10 ** Math.floor(Math.log10(want));
+  const major = [1, 2, 5, 10].map(k => k * mag).find(v => v >= want), minor = major / (String(major)[0] === '2' ? 4 : 5);
+  const lbl = f => span > 4e6 || lbBand === 'FM' ? (f / 1e6).toFixed(major >= 1e6 ? 0 : major >= 1e5 ? 1 : 2) : String(Math.round(f / 1e3));
+  for (let f = Math.ceil(lo / minor) * minor; f <= hi; f += minor) {
+    const X = x(f), isMaj = Math.abs(f / major - Math.round(f / major)) < 1e-6;
+    g.beginPath(); g.moveTo(X, scaleY); g.lineTo(X, scaleY + (isMaj ? 8 : 3)); g.stroke();
+    if (isMaj) g.fillText(lbl(f), X, H - 4);
+  }
+  // station labels
+  g.font = '11px Geist, sans-serif'; g.fillStyle = C.ink;
+  hits = []; hitRx = rx;
+  const vis = [];
+  for (const s of rx.stations) {
+    if (s.f < lo || s.f > hi || s.band !== lbBand) continue;
+    const on = onAir(s); if (on) vis.push([s, on]);
+  }
+  vis.sort((p, q) => (q[0] === cur) - (p[0] === cur));  // the tuned station gets its label first
+  const taken = [];
+  for (const [s, on] of vis) {
+    const X = x(s.f); g.fillStyle = s === cur ? C.acc : C.ink;
+    g.fillRect(X - 0.5, 20, 1, 6);
+    let a = X - 6, b = X + 6;
+    const m = /^.* (\d+\.\d)MHz$/.exec(on.name);  // unnamed "<city> 88.0MHz": the frequency is enough here
+    let t = m ? m[1] : on.name; if (t.length > 11) t = t.slice(0, 10) + '…';
+    const w = g.measureText(t).width, tx = Math.max(w / 2 + 2, Math.min(W - w / 2 - 2, X)), l = tx - w / 2 - 3, r = tx + w / 2 + 3;
+    if (!taken.some(([p, q]) => l < q && r > p)) { g.fillText(t, tx, 14); taken.push([l, r]); a = Math.min(a, l); b = Math.max(b, r); }
+    hits.push({a, b, s});
+  }
+  // pointer
+  if (cur && live && cur.f >= lo && cur.f <= hi) {
+    const X = x(cur.f), bw = Math.max(3, (cur.mod === 'wfm' ? 150000 : 10000) / (hi - lo) * W);
+    g.strokeStyle = 'rgba(255,79,0,.7)'; g.strokeRect(X - bw / 2, top + .5, bw, scaleY - top - 1);
+    g.fillStyle = C.acc; g.fillRect(X - 1, top, 2, scaleY - top);
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+}
+</script>
+</body>
+</html>
