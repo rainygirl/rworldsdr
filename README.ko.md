@@ -49,6 +49,27 @@ Apple Silicon Mac, macOS 13 이상이 필요합니다.
 직접 빌드하려면 Xcode 명령줄 도구로:
 `git clone https://github.com/rainygirl/rworldsdr && cd rworldsdr && sh app/build.sh`
 
+### Windows
+
+![Windows](docs/screenshots/windows.png)
+
+같은 페이지를 WinUI 3 창으로 띄우는 앱으로, 모양은 Mac 앱과 같습니다. 제목 표시줄이
+없고, 표시창 위의 띠나 표시창을 잡아 창을 옮기며, 더블클릭하면 최대화됩니다.
+Windows 10(1809) 이상, x64 또는 ARM64가 필요하고, Windows에 들어 있는 Edge WebView2
+런타임을 씁니다.
+
+1. [`R-WorldSDR-Windows-x64.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-Windows-x64.zip)을
+   내려받아(ARM PC는 [`R-WorldSDR-Windows-arm64.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-Windows-arm64.zip))
+   원하는 곳에 압축을 풉니다.
+2. `R WorldSDR` 폴더의 **RWorldSDR.exe**를 실행합니다. .NET과 Windows App SDK가
+   들어 있어 따로 설치할 것이 없습니다.
+3. 코드 서명을 하지 않아 처음 실행할 때 SmartScreen이 "Windows의 PC 보호"를 띄울 수
+   있습니다. **추가 정보**를 누르고 **실행**을 고르세요.
+
+직접 빌드하려면 Windows에서 .NET 10 SDK로
+`dotnet publish win/RWorldSDR.csproj -c Release -r win-x64 -p:Platform=x64`
+(`.github/workflows/windows.yml`이 두 아키텍처를 이렇게 빌드합니다).
+
 ### RenkuOS / Haiku
 
 ![RenkuOS](docs/screenshots/renkuos.png)
@@ -89,6 +110,7 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 | `src/template.html` | 페이지 소스. 방송국 데이터는 `src/data/receivers.json` |
 | `src/tools/` | 수신기 스캔과 데이터 빌드(`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`) |
 | `app/` | macOS 앱(`main.swift`, `build.sh`, 아이콘) |
+| `win/` | Windows 앱(WinUI 3, C#) |
 | `renkuos/` | RenkuOS / Haiku 앱(C++, Be API) |
 
 스캔 원본과 내려받은 원자료(`src/data/scan`, `src/data/dl`)는 저장소에 넣지 않았습니다.
@@ -111,3 +133,5 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 MIT. [LICENSE](LICENSE)를 보세요. RenkuOS 앱에는 웹 페이지와 같은 폰트 Doto와
 Geist(SIL Open Font License 1.1, `renkuos/fonts/`)와 퍼블릭 도메인인
 [region-flags](https://github.com/googlefonts/noto-emoji/tree/main/third_party/region-flags) 국기 이미지가 들어 있습니다.
+Windows 앱은 [Twemoji Country Flags](https://github.com/talkjs/country-flag-emoji-polyfill) 폰트로 국기를
+보여 줍니다(MIT, Twemoji 그림은 CC-BY 4.0, `win/TwemojiCountryFlags-LICENSE.md`).

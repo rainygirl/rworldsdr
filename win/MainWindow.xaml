@@ -1,0 +1,8 @@
+<Window
+    x:Class="RWorldSDR.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root">
+        <WebView2 x:Name="Web" />
+    </Grid>
+</Window>

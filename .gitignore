@@ -11,3 +11,5 @@ AGENTS.md
 /src/data/dl/
 __pycache__/
 .DS_Store
+/win/bin/
+/win/obj/

@@ -1,0 +1,64 @@
+# Builds the WinUI 3 app (win/) for x64 and ARM64 and smoke-tests the x64 build:
+# it opens the app, plays the first station and takes a screenshot.
+name: windows
+on:
+  push:
+    paths: [ 'win/**', 'index.html', '.github/workflows/windows.yml' ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2025
+    strategy:
+      matrix:
+        arch: [ x64, arm64 ]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish
+        shell: pwsh
+        run: |
+          $plat = if ('${{ matrix.arch }}' -eq 'arm64') { 'ARM64' } else { 'x64' }
+          dotnet publish win/RWorldSDR.csproj -c Release -r win-${{ matrix.arch }} -p:Platform=$plat -o "out/R WorldSDR"
+          Copy-Item LICENSE "out/R WorldSDR/LICENSE.txt"
+          Compress-Archive -Path "out/R WorldSDR" -DestinationPath R-WorldSDR-Windows-${{ matrix.arch }}.zip
+          (Get-Item R-WorldSDR-Windows-${{ matrix.arch }}.zip).Length
+      - name: Smoke test
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $env:WEBSDR_SELFTEST = "$PWD\selftest.txt"; $env:WEBSDR_SELFTEST_STAY = '1'
+          $p = Start-Process "out/R WorldSDR/RWorldSDR.exe" -PassThru
+          Start-Sleep 30
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\screen.png")
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          if (Test-Path selftest.txt) { Get-Content selftest.txt } else { Write-Output 'no selftest output'; exit 1 }
+      - name: Dark mode screenshot
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0 -Type DWord
+          Remove-Item Env:WEBSDR_SELFTEST -ErrorAction SilentlyContinue
+          $env:WEBSDR_EVAL = "const q=document.getElementById('q');q.value='sydney';q.dispatchEvent(new Event('input'));setTimeout(()=>[...document.querySelectorAll('#grid tr[data-r] td.nm')].find(t=>t.textContent.trim()==='Triple M').click(),800)"
+          $p = Start-Process "out/R WorldSDR/RWorldSDR.exe" -PassThru
+          Start-Sleep 35
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\screen-dark.png")
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v5
+        with:
+          name: R-WorldSDR-Windows-${{ matrix.arch }}
+          path: |
+            R-WorldSDR-Windows-${{ matrix.arch }}.zip
+            screen.png
+            screen-dark.png
+            selftest.txt
+          if-no-files-found: ignore

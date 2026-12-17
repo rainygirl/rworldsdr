@@ -54,6 +54,26 @@ or later on Apple silicon.
 To build it yourself instead, use the Xcode command line tools:
 `git clone https://github.com/rainygirl/rworldsdr && cd rworldsdr && sh app/build.sh`.
 
+### Windows
+
+![Windows](docs/screenshots/windows.png)
+
+The same page in a WinUI 3 window, shaped like the Mac app: no title bar, drag
+the window by the strip above the panel or by the panel itself, double-click it
+to maximize. Windows 10 (1809) or later, x64 or ARM64; it uses the Edge WebView2
+runtime that Windows already has.
+
+1. Download [`R-WorldSDR-Windows-x64.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-Windows-x64.zip)
+   (or [`R-WorldSDR-Windows-arm64.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-Windows-arm64.zip)
+   on ARM PCs) and extract it anywhere.
+2. Run **RWorldSDR.exe** in the `R WorldSDR` folder. .NET and the Windows App SDK
+   are included, so there is nothing else to install.
+3. The app is not code-signed, so SmartScreen may say "Windows protected your PC"
+   the first time: choose **More info**, then **Run anyway**.
+
+To build it yourself: `dotnet publish win/RWorldSDR.csproj -c Release -r win-x64 -p:Platform=x64`
+on Windows with the .NET 10 SDK (`.github/workflows/windows.yml` does this for both architectures).
+
 ### RenkuOS / Haiku
 
 ![RenkuOS](docs/screenshots/renkuos.png)
@@ -95,6 +115,7 @@ R AppMarket. To build it from source, see [renkuos/README.md](renkuos/README.md)
 | `src/template.html` | the page source; `src/data/receivers.json` is the station data |
 | `src/tools/` | receiver scans and the data build (`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`) |
 | `app/` | the macOS app (`main.swift`, `build.sh`, icon) |
+| `win/` | the Windows app (WinUI 3, C#) |
 | `renkuos/` | the RenkuOS / Haiku app (C++, Be API) |
 
 The raw scan results and downloaded source lists (`src/data/scan`, `src/data/dl`)
@@ -117,3 +138,5 @@ use one connection per receiver.
 MIT. See [LICENSE](LICENSE). The RenkuOS app ships the page's fonts, Doto and
 Geist, under the SIL Open Font License 1.1 (`renkuos/fonts/`), and country flags
 from the public-domain [region-flags](https://github.com/googlefonts/noto-emoji/tree/main/third_party/region-flags) set.
+The Windows app shows flags with the [Twemoji Country Flags](https://github.com/talkjs/country-flag-emoji-polyfill)
+font (MIT; Twemoji art CC-BY 4.0, `win/TwemojiCountryFlags-LICENSE.md`).
