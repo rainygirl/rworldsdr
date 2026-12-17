@@ -1,4 +1,4 @@
-# R WorldSDR
+# <img src="docs/icon.png" width="44" height="44" align="absmiddle" alt=""> R WorldSDR
 
 **English** | [한국어](README.ko.md)
 
