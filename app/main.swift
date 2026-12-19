@@ -2,6 +2,7 @@
 // The page reports where the window may be dragged from (empty strip + radio panel, minus its controls).
 import Cocoa
 import WebKit
+import MediaPlayer
 
 let APPNAME = "R WorldSDR"
 let TOPBAR: CGFloat = 32 // room for the traffic lights above the panel
@@ -24,6 +25,13 @@ let PAGE_JS = """
   };
   new ResizeObserver(send).observe(document.body);
   addEventListener('load', send); setTimeout(send, 500);
+  // play state for the media keys / Now Playing: #pp is labelled 'Stop' while a station plays
+  const np = () => {
+    const pp = document.getElementById('pp'), ps = document.getElementById('ps'); if (!pp) return;
+    window.webkit.messageHandlers.np.postMessage({playing: pp.getAttribute('aria-label') === 'Stop', title: ps ? ps.textContent : ''});
+  };
+  new MutationObserver(np).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label']});
+  np();
 })();
 """
 
@@ -38,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     cfg.mediaTypesRequiringUserActionForPlayback = []
     cfg.userContentController.addUserScript(WKUserScript(source: PAGE_JS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     cfg.userContentController.add(self, name: "drag")
+    cfg.userContentController.add(self, name: "np")
     web = WKWebView(frame: .zero, configuration: cfg)
     web.navigationDelegate = self
     let url = Bundle.main.url(forResource: "index", withExtension: "html")!
@@ -88,10 +97,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     winItem.submenu = win
     NSApp.mainMenu = main
     NSApp.activate(ignoringOtherApps: true)
+    setupMediaKeys()
+  }
+
+  // play/pause media key (F8) and Control Center: press the page's play/stop button
+  var playing = false, npTitle = ""
+  func setupMediaKeys() {
+    let rc = MPRemoteCommandCenter.shared()
+    let press: (Bool?) -> MPRemoteCommandHandlerStatus = { [weak self] want in
+      guard let self else { return .commandFailed }
+      if want == nil || want! != self.playing { self.web.evaluateJavaScript("document.getElementById('pp').click()") }
+      return .success
+    }
+    rc.togglePlayPauseCommand.addTarget { _ in press(nil) }
+    rc.playCommand.addTarget { _ in press(true) }
+    rc.pauseCommand.addTarget { _ in press(false) }
+    rc.stopCommand.addTarget { _ in press(false) }
+    updateNowPlaying()
+  }
+  func updateNowPlaying() {
+    let c = MPNowPlayingInfoCenter.default()
+    c.nowPlayingInfo = [MPMediaItemPropertyTitle: npTitle.isEmpty ? APPNAME : npTitle,
+                        MPMediaItemPropertyArtist: APPNAME,
+                        MPNowPlayingInfoPropertyIsLiveStream: true,
+                        MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+    c.playbackState = playing ? .playing : .paused
   }
 
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
     guard let d = m.body as? [String: Any] else { return }
+    if m.name == "np" {
+      let p = (d["playing"] as? Bool) ?? false, t = (d["title"] as? String) ?? ""
+      if p != playing || t != npTitle { playing = p; npTitle = t; updateNowPlaying() }
+      return
+    }
     let toRects = { (k: String) in ((d[k] as? [[Double]]) ?? []).map { NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) } }
     topStrip = CGFloat((d["top"] as? Double) ?? Double(TOPBAR))
     dragRects = toRects("drag"); noRects = toRects("no")
