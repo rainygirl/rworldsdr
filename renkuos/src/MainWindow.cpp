@@ -200,7 +200,7 @@ MainWindow::Tune(int ri, int si)
 	fPanel->SetPlaying(true, s.band == "FM");
 	fPanel->SetText("TUNING...", false);
 	fAudio->Clear();
-	if (newReceiver)
+	if (newReceiver || !fWaterfall->Shows(s.f)) // no old band under the new station
 		fWaterfall->Clear();
 	fWaterfall->SetMessage("Waiting for waterfall...");
 	fClient->Tune(&r, &s);

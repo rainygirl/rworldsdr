@@ -51,4 +51,7 @@ regenerate them.
 
 - 1.2.0: scales with the system's UI scale, 2x on a Retina screen (see above);
   sharp waterfall and flags at 2x. Unchanged at 100%.
+  Switching an OpenWebRX receiver to another band no longer shows the old
+  band's waterfall and scale; a switch the receiver ignores is retried once,
+  then the status says so (some receivers have dropped their FM profile).
 - 1.1.0: the window drawn like the web page.

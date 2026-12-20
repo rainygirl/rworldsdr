@@ -70,7 +70,11 @@ struct SdrConn {
 	std::string curProfile;
 	// OpenWebRX
 	std::string fftComp, audComp;
-	double mySwitch;
+	double mySwitch;          // when our selectprofile went out; 0: no switch of ours pending
+	int switchTries;
+	bool switchFailed;
+	bool haveProfiles;        // the server's own profile list has arrived
+	std::vector<std::string> liveProfiles;
 	Adpcm hd, low;
 	double metaFrom;
 	std::string pi, prevPi, ps, radiotext, progType;
@@ -86,7 +90,8 @@ struct SdrConn {
 	std::vector<int16_t> pcm;
 
 	SdrConn() : L(NULL), r(NULL), dead(false), gone(false), owrxUp(false), cf(0), sr(0), fftComp("adpcm"),
-		audComp("adpcm"), mySwitch(0), metaFrom(0), sndUp(false), wfUp(false),
+		audComp("adpcm"), mySwitch(0), switchTries(0), switchFailed(false), haveProfiles(false),
+		metaFrom(0), sndUp(false), wfUp(false),
 		kbw(30e6), zmax(14), krate(12000), viewSet(false), vz(0), vcf(0), vsr(0) {}
 
 	// --- helpers (lock held) ---
@@ -131,19 +136,63 @@ struct SdrConn {
 	}
 
 	// --- OpenWebRX ---
-	void OwrxApply()
+	// Our band switch: until the server reports a window that covers the
+	// station, its spectrum rows (still the old band) are held back.
+	static const int kSwitchTimeout = 8;
+
+	bool Switching() { return mySwitch > 0 && !r->locked && !Covers(cur.f); }
+
+	bool ProfileOffered(const std::string& id)
 	{
-		if (Covers(cur.f) || r->locked) { SendDsp(); return; }
-		const Profile* p = ProfileFor(cur.f);
-		if (p != NULL && p->id != curProfile) {
-			curProfile = p->id;
-			cf = 0;
-			mySwitch = Now();
-			ws.SendText("{\"type\":\"selectprofile\",\"params\":{\"profile\":" + JsonString(p->id) + "}}");
-			Status("Switching band...");
+		if (!haveProfiles) return true;
+		for (size_t i = 0; i < liveProfiles.size(); i++)
+			if (liveProfiles[i] == id) return true;
+		return false;
+	}
+
+	// gone: the server's list lacks the profile; else it ignored the switch
+	void SwitchFailed(bool gone)
+	{
+		switchFailed = true;
+		std::string f = FormatFreq(cur.f) + " " + FreqUnit(cur);
+		Status((gone ? "This receiver no longer has " : "Receiver did not switch to ") + f + " · try another");
+	}
+
+	void SelectProfile()
+	{
+		if (!ProfileOffered(curProfile)) {
+			SwitchFailed(true);
 			return;
 		}
-		SendDsp();
+		switchTries++;
+		mySwitch = Now();
+		ws.SendText("{\"type\":\"selectprofile\",\"params\":{\"profile\":" + JsonString(curProfile) + "}}");
+		Status(switchTries > 1 ? "Switching band... (retrying)" : "Switching band...");
+	}
+
+	// called after every message: a switch the server ignores is retried once
+	void OwrxCheck()
+	{
+		if (!Switching() || switchFailed || Now() - mySwitch < kSwitchTimeout) return;
+		if (switchTries < 2) SelectProfile();
+		else SwitchFailed(false);
+	}
+
+	void OwrxApply()
+	{
+		if (Covers(cur.f) || r->locked) { mySwitch = 0; SendDsp(); return; }
+		const Profile* p = ProfileFor(cur.f);
+		if (p == NULL) { SendDsp(); return; }
+		if (p->id != curProfile || mySwitch == 0) {
+			curProfile = p->id;
+			mySwitch = 1; // pending even if the list says it is gone
+			switchTries = 0;
+			switchFailed = false;
+			SelectProfile();
+		} else if (switchFailed)
+			SwitchFailed(!ProfileOffered(curProfile));
+		else
+			Status("Switching band...");
 	}
 
 	void SendDsp()
@@ -177,19 +226,28 @@ struct SdrConn {
 			if ((x = v->Find("audio_compression"))) audComp = x->AsString();
 			bool changed = false;
 			if ((x = v->Find("center_freq")) && x->AsDouble() != cf) { cf = x->AsDouble(); changed = true; }
-			if ((x = v->Find("samp_rate"))) sr = x->AsDouble();
+			if ((x = v->Find("samp_rate")) && x->AsDouble() != sr) { sr = x->AsDouble(); changed = cf > 0; }
 			if (changed) {
-				if (std::fabs(cur.f - cf) > sr / 2 - 9e4) {
-					// during our own band switch the server may report intermediate configs
-					if (Now() - mySwitch > 10) {
-						curProfile.clear(); // someone else moved the shared receiver
-						Status("Another listener changed the band · pick the station again to return");
-					}
-				} else {
+				if (std::fabs(cur.f - cf) <= sr / 2 - 9e4) {
 					mySwitch = 0;
+					switchFailed = false;
 					SendDsp();
+				} else if (mySwitch == 0) {
+					// ours first report the old band: this is someone else moving the shared receiver
+					curProfile.clear();
+					Status("Another listener changed the band · pick the station again to return");
 				}
 			}
+		} else if (type == "profiles" && v != NULL && v->IsArray()) {
+			haveProfiles = true;
+			liveProfiles.clear();
+			for (size_t i = 0; i < v->arrayValue.size(); i++) {
+				const JsonValue* id = v->arrayValue[i].Find("id");
+				if (id != NULL) liveProfiles.push_back(id->AsString());
+			}
+			// receivers.json holds a snapshot of the ids; servers ignore unknown ones
+			if (Switching() && !switchFailed && !ProfileOffered(curProfile))
+				SwitchFailed(true);
 		} else if (type == "metadata" && v != NULL && v->IsObject() && cur.band == "FM" && Now() > metaFrom) {
 			const JsonValue* x;
 			std::string vpi = (x = v->Find("pi")) ? x->AsString() : "";
@@ -220,7 +278,7 @@ struct SdrConn {
 		const uint8_t* b = (const uint8_t*)d.data() + 1;
 		size_t n = d.size() - 1;
 		if (type == 1) {
-			if (cf <= 0) return;
+			if (cf <= 0 || Switching()) return; // not the old band's axis while switching
 			std::vector<float> db;
 			if (fftComp == "adpcm") {
 				Adpcm a;
@@ -407,6 +465,7 @@ OwrxThread(std::shared_ptr<SdrConn> c)
 		if (c->dead) break;
 		if (op == WebSocket::kText) c->OwrxText(msg);
 		else c->OwrxBinary(msg);
+		c->OwrxCheck();
 	}
 	std::lock_guard<std::mutex> lock(c->lock);
 	c->gone = true;

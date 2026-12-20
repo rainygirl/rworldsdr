@@ -101,6 +101,8 @@ public:
 
 	void AddRow(const float* db, size_t count, double cf, double sr);
 	void Clear();
+	// rows are on screen and their window holds f
+	bool Shows(double f) const { return fRows > 0 && fSr > 0 && f > fCf - fSr / 2 && f < fCf + fSr / 2; }
 	// expected window while no spectrum has arrived
 	void SetRange(double cf, double sr, bool fm);
 	void SetMessage(const char* text);
