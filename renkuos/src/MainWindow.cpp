@@ -5,6 +5,7 @@
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
+#include <Screen.h>
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,21 @@ ViewFor(const Receiver& r, double f, double& cf, double& sr)
 		if (std::fabs(f - p.cf) < bd) { bd = std::fabs(f - p.cf); cf = p.cf; sr = p.sr; }
 	}
 	if (sr == 0 && !r.profiles.empty()) { cf = r.profiles[0].cf; sr = r.profiles[0].sr; }
+}
+
+// The window's first frame: the page's 1040 x 740 at 40, 40, in screen
+// pixels; scaled up, kept on the screen (the layout's minimum still wins)
+BRect
+FirstFrame()
+{
+	using Theme::S;
+	BRect r(40, 40, 1080, 780);
+	if (Theme::gScale == 1)
+		return r;
+	BRect screen = BScreen().Frame();
+	float w = std::min(S(1040), screen.Width() + 1 - S(40) - S(8));
+	float h = std::min(S(740), screen.Height() + 1 - S(40) - S(8));
+	return BRect(S(40), S(40), S(40) + std::floor(w) - 1, S(40) + std::floor(h) - 1);
 }
 
 } // namespace
@@ -90,7 +106,7 @@ private:
 
 MainWindow::MainWindow(const std::vector<Receiver>& receivers, const std::string& loadError)
 	:
-	BWindow(BRect(40, 40, 1080, 780), "R WorldSDR", B_TITLED_WINDOW,
+	BWindow(FirstFrame(), "R WorldSDR", B_TITLED_WINDOW,
 		B_AUTO_UPDATE_SIZE_LIMITS | B_QUIT_ON_WINDOW_CLOSE),
 	fReceivers(receivers),
 	fBand("FM"), fCurR(-1), fCurS(-1), fLastR(-1), fLastS(-1), fFilter(-1),
@@ -110,7 +126,7 @@ MainWindow::MainWindow(const std::vector<Receiver>& receivers, const std::string
 	// the list's 1px --line border
 	BGroupView* frame = new BGroupView(B_VERTICAL, 0);
 	frame->SetViewColor(Theme::kLine);
-	frame->GroupLayout()->SetInsets(1);
+	frame->GroupLayout()->SetInsets(Theme::T(1));
 	frame->AddChild(fList);
 
 	// .band: padding, then VFD, dial (12px), search (12px), list (8px)
@@ -118,14 +134,15 @@ MainWindow::MainWindow(const std::vector<Receiver>& receivers, const std::string
 	root->SetViewColor(Theme::kBg);
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
 		.Add(root);
+	using Theme::S;
 	BLayoutBuilder::Group<>(root)
-		.SetInsets(16, 24, 16, 24)
+		.SetInsets(S(16), S(24), S(16), S(24))
 		.Add(fPanel)
-		.AddStrut(12)
+		.AddStrut(S(12))
 		.Add(fWaterfall)
-		.AddStrut(12)
+		.AddStrut(S(12))
 		.Add(fSearch)
-		.AddStrut(8)
+		.AddStrut(S(8))
 		.Add(frame, 1);
 
 	fAudio = new AudioOut();

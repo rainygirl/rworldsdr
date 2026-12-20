@@ -20,7 +20,7 @@ fi
 APPS="$HOME/config/non-packaged/apps/R WorldSDR"
 mkdir -p "$APPS/data"
 cp "$BIN" "$APPS/R WorldSDR"
-cp data/receivers.json data/flags.bin "$APPS/data/"
+cp data/receivers.json data/flags.bin data/flags@2x.bin "$APPS/data/"
 FONTS=$HOME/config/non-packaged/data/fonts/ttfonts
 mkdir -p "$FONTS"
 for f in fonts/*.ttf; do cp "$f" "$FONTS/RWorldSDR-$(basename "$f")"; done

@@ -15,12 +15,40 @@ pkgman install rworldsdr        # rworldsdr_x86 on x86_gcc2
 
 It appears in Deskbar's Applications menu as **R WorldSDR**.
 
+## Retina and UI scale
+
+The window is drawn in screen pixels at the system's UI scale, so on a Retina
+screen it is twice the size and sharp rather than tiny:
+
+- The scale is the system font size over 12 pt: RenkuOS's UI scale 100%, 150%
+  and 200% (12, 18 and 24 pt) draw it at 1x, 1.5x and 2x, rounded to half
+  steps from 1 to 3.
+- With R Retina's UI scale Automatic and the font still at 12 pt (a screen
+  switched to after boot, say), it follows the screen's pixel density as
+  app_server does (EDID size, dpi / 110): a Retina panel gets 2x. A 100%
+  picked by hand stays 1x, and so does a system without R Retina whose font
+  is 12 pt.
+- `RWORLDSDR_SCALE=2` (or 1, 1.5, ...) overrides it, for testing.
+
+Text, the VFD panel, the waterfall (a column per screen pixel) and the flags
+(`data/flags@2x.bin`, 32 x 24) are drawn at screen resolution. The scale is
+picked at start: after changing the UI scale, start the app again.
+
 ## Building
 
 `tools/cross-build.sh x86_64|x86_gcc2|arm64` cross-compiles `dist/<arch>/` with
-Docker; the pkgman recipe `rworldsdr` attaches the resources and packages
-it. `./install.sh` installs a local build into `~/config/non-packaged` instead.
+Docker (`X86_CONTEXT` names the docker context of the x86 images), and
+`tools/make-hpkg.sh <arch>` attaches the resources and packages it as
+`dist/rworldsdr-<version>-<arch>.hpkg` (`rworldsdr_x86` on x86_gcc2).
+`./install.sh` installs a local build into `~/config/non-packaged` instead.
 
 The window follows the web page: the same colours, the Doto and Geist fonts
-(`fonts/`, installed with the package) and country flags (`data/flags.bin`).
-`tools/make-fonts.py` and `tools/make-flags.py` regenerate them.
+(`fonts/`, installed with the package) and country flags (`data/flags.bin`,
+`data/flags@2x.bin`). `tools/make-fonts.py` and `tools/make-flags.py`
+regenerate them.
+
+## Changes
+
+- 1.2.0: scales with the system's UI scale, 2x on a Retina screen (see above);
+  sharp waterfall and flags at 2x. Unchanged at 100%.
+- 1.1.0: the window drawn like the web page.

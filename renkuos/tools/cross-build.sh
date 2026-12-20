@@ -8,6 +8,7 @@
 #   tools/cross-build.sh arm64    # container with a Haiku arm64 build tree
 #
 #   SSL_VERSION       HaikuPorts openssl3 for x86_64, default 3.5.10-1
+#   X86_CONTEXT       docker context of the x86 cross-compiler images, default desktop-linux
 #   ARM64_CONTEXT     docker context of the arm64 container, default colima
 #   ARM64_CONTAINER   default haiku-builder
 #   ARM64_GENERATED   default /root/renku-arm64-work/generated.arm64
@@ -16,6 +17,7 @@ ARCH="${1:-x86_64}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$HERE/dist/$ARCH"
 mkdir -p "$OUT"
+X86_CTX="${X86_CONTEXT:-desktop-linux}"
 SRCS="main MainWindow Views AudioOut SdrClient WebSocket Stations JsonValue"
 CXXFLAGS="-O2 -Wall -Wno-multichar -std=c++11 -DHAVE_OPENSSL"
 
@@ -24,7 +26,7 @@ x86_64)
 	SSL_URL=https://eu.hpkg.haiku-os.org/haikuports/master/x86_64/current/packages
 	SSL_VERSION="${SSL_VERSION:-3.5.10-1}"
 	( cd "$HERE" && tar cf - src ) \
-		| docker --context desktop-linux run --rm -i --platform linux/amd64 haiku/cross-compiler:x86_64-r1beta4 sh -c "
+		| docker --context "$X86_CTX" run --rm -i --platform linux/amd64 haiku/cross-compiler:x86_64-r1beta4 sh -c "
 			set -e
 			mkdir -p /work/ssl && cd /work && tar xf -
 			for p in openssl3 openssl3_devel; do
@@ -46,7 +48,7 @@ x86_gcc2)
 	SSL_URL=https://eu.hpkg.haiku-os.org/haikuports/master/x86_gcc2/current/packages
 	SSL_VERSION="${SSL_VERSION:-3.5.10-1}"
 	( cd "$HERE" && tar cf - src ) \
-		| docker --context desktop-linux run --rm -i --platform linux/amd64 haiku/cross-compiler:x86_gcc2h-r1beta4 sh -c "
+		| docker --context "$X86_CTX" run --rm -i --platform linux/amd64 haiku/cross-compiler:x86_gcc2h-r1beta4 sh -c "
 			set -e
 			mkdir -p /work/ssl && cd /work && tar xf -
 			for p in openssl3_x86 openssl3_x86_devel; do

@@ -30,9 +30,23 @@ namespace Theme {
 extern const rgb_color kBg, kPanel, kInk, kMute, kLine, kAcc, kVfd;
 BFont Geist(float size, int weight = 400);
 BFont Doto(float size, int weight = 800);
-// country flag (16 x 12, alpha), NULL when unknown
+// country flag (16 x 12 page pixels, alpha), NULL when unknown
 const BBitmap* Flag(const std::string& cc);
-void LoadFlags(const std::string& path);
+// flags.bin in dir, or flags@2x.bin when the UI is scaled up
+void LoadFlags(const std::string& dir);
+
+// UI scale: screen pixels per page pixel. 1 at the system's default 12 pt
+// font; 1.5 or 2 when the system font is set larger (RenkuOS's UI scale
+// 150% / 200%) or, with the default font, on a Retina-density screen.
+// InitScale() picks it once, at start; RWORLDSDR_SCALE=2 overrides it.
+extern float gScale;
+void InitScale();
+// a length in page pixels, in screen pixels
+inline float S(float x) { return x * gScale; }
+// the screen pixel of an inclusive page coordinate's far edge: S(x + 1) - 1
+inline float E(float x) { return S(x + 1) - 1; }
+// a line width: whole screen pixels, at least 1
+float T(float x);
 }
 
 // The glowing VFD: seven-segment frequency, ST/RDS/unit, SIG/L/R meters,
@@ -101,7 +115,8 @@ private:
 	double Lo();
 	double Hi();
 
-	BBitmap* fBitmap;
+	BBitmap* fBitmap;      // the waterfall at screen resolution
+	int fBW, fBH, fRowH;   // its size; screen rows per spectrum line
 	int fRows;
 	float fFloor;
 	double fCf, fSr, fNomCf, fNomSr, fBw;
@@ -178,7 +193,7 @@ public:
 
 	int32 Hover() const { return fHover; }
 	// column starts, as the page's table lays them out
-	static float NameX(float) { return 105; }
+	static float NameX(float) { return Theme::S(105); }
 	static float DescX(float width) { return width * 0.457f; }
 	static float WhereX(float width) { return width * 0.732f; }
 

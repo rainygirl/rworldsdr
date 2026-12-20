@@ -1,14 +1,19 @@
 #include "Views.h"
 
 #include <Bitmap.h>
+#include <File.h>
+#include <FindDirectory.h>
 #include <Font.h>
 #include <Message.h>
+#include <Path.h>
+#include <Screen.h>
 #include <UnicodeChar.h>
 #include <Window.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 
@@ -45,15 +50,96 @@ Doto(float size, int weight)
 	return f;
 }
 
-static std::map<std::string, BBitmap*> sFlags;
+// #pragma mark - UI scale
+
+float gScale = 1;
+
+float
+T(float x)
+{
+	return std::max(1.0f, std::floor(x * gScale + 0.5f));
+}
+
+static bool
+SettingsFile(const char* leaf, BPath& path)
+{
+	return find_directory(B_USER_SETTINGS_DIRECTORY, &path) == B_OK && path.Append(leaf) == B_OK;
+}
+
+// RenkuOS's UI scale "Automatic" (R Retina) leaves "auto" in this file
+static bool
+UIScaleAutomatic()
+{
+	BPath path;
+	if (!SettingsFile("system/app_server/ui_scale", path))
+		return false;
+	BFile file(path.Path(), B_READ_ONLY);
+	char buffer[4];
+	return file.Read(buffer, sizeof(buffer)) == (ssize_t)sizeof(buffer) && memcmp(buffer, "auto", 4) == 0;
+}
+
+// The scale app_server picks for "Automatic": the screen's pixel density from
+// its EDID, dpi / 110, else the resolution alone. As R Retina's
+// automatic_ui_scale() and app_server's Desktop::_AutomaticUIScale().
+static float
+DensityScale()
+{
+	BScreen screen;
+	display_mode mode;
+	if (!screen.IsValid() || screen.GetMode(&mode) != B_OK || mode.virtual_width == 0)
+		return 1;
+	monitor_info info;
+	float scale;
+	if (screen.GetMonitorInfo(&info) == B_OK && info.width >= 10.0f && info.width < 400.0f
+		&& info.height >= 5.0f) {
+		float dpi = mode.virtual_width / (info.width / 2.54f);
+		scale = std::floor(dpi / 110.0f * 4.0f + 0.5f) / 4.0f;
+	} else if (mode.virtual_width >= 3840 && mode.virtual_height >= 2160)
+		scale = 2;
+	else if (mode.virtual_width > 1920 && mode.virtual_height > 1080)
+		scale = 1.5f;
+	else
+		scale = 1;
+	return std::max(1.0f, std::min(scale, 3.0f));
+}
 
 void
-LoadFlags(const std::string& path)
+InitScale()
+{
+	float scale = 0;
+	const char* env = getenv("RWORLDSDR_SCALE");
+	if (env != NULL && *env != '\0')
+		scale = (float)atof(env);
+	if (scale <= 0) {
+		// RenkuOS sizes everything by the system font: 12 pt is 100%,
+		// 18 pt 150%, 24 pt 200%
+		scale = be_plain_font->Size() / 12.0f;
+		// UI scale Automatic (R Retina) with the font still at 12 pt, on a
+		// high-density screen (one switched to after boot, say): follow the
+		// density as app_server does at boot. Only then: a 100% picked by
+		// hand stays 100%, and without R Retina app_server's own choice at
+		// boot (by resolution, already in the font size) stands, so a
+		// small dense panel such as the VAIO P's is not scaled behind the
+		// user's back.
+		if (scale < 1.25f && UIScaleAutomatic())
+			scale = std::max(scale, DensityScale());
+	}
+	// whole and half steps (1.25 up to 1.5, 1.75 up to 2), 1 to 3
+	scale = std::floor(scale * 2 + 0.5f) / 2;
+	gScale = std::max(1.0f, std::min(scale, 3.0f));
+}
+
+// #pragma mark - flags
+
+static std::map<std::string, BBitmap*> sFlags;
+
+static bool
+ReadFlags(const std::string& path)
 {
 	// flags.bin (tools/make-flags.py): "FLG1", w, h, n (uint16 LE), n x (code[2], w*h BGRA)
 	FILE* f = fopen(path.c_str(), "rb");
 	if (f == NULL)
-		return;
+		return false;
 	unsigned char h[10];
 	if (fread(h, 1, 10, f) == 10 && memcmp(h, "FLG1", 4) == 0) {
 		int w = h[4] | h[5] << 8, ht = h[6] | h[7] << 8, n = h[8] | h[9] << 8;
@@ -69,6 +155,16 @@ LoadFlags(const std::string& path)
 		}
 	}
 	fclose(f);
+	return !sFlags.empty();
+}
+
+void
+LoadFlags(const std::string& dir)
+{
+	// scaled up: the 32 x 24 set, drawn at the size of the page's 16 x 12
+	if (gScale > 1 && ReadFlags(dir + "flags@2x.bin"))
+		return;
+	ReadFlags(dir + "flags.bin");
 }
 
 const BBitmap*
@@ -127,6 +223,31 @@ DrawSpaced(BView* v, const char* s, BPoint at, float spacing)
 {
 	escapement_delta d = { spacing, spacing };
 	v->DrawString(s, at, &d);
+}
+
+// a t pixels wide border inside r (StrokeRect when 1), edges not overlapping
+// so a translucent colour stays even
+void
+Border(BView* v, BRect r, float t)
+{
+	if (t <= 1) {
+		v->StrokeRect(r);
+		return;
+	}
+	v->FillRect(BRect(r.left, r.top, r.right, r.top + t - 1));
+	v->FillRect(BRect(r.left, r.bottom - t + 1, r.right, r.bottom));
+	v->FillRect(BRect(r.left, r.top + t, r.left + t - 1, r.bottom - t));
+	v->FillRect(BRect(r.right - t + 1, r.top + t, r.right, r.bottom - t));
+}
+
+// a vertical line t pixels wide from x (StrokeLine when 1)
+void
+VLine(BView* v, float x, float top, float bottom, float t)
+{
+	if (t <= 1)
+		v->StrokeLine(BPoint(x, top), BPoint(x, bottom));
+	else
+		v->FillRect(BRect(x, top, x + t - 1, bottom));
 }
 
 std::string
@@ -200,8 +321,8 @@ PanelView::PanelView()
 	fLayer(NULL), fMask(NULL), fOut(NULL), fW(0), fH(0)
 {
 	SetViewColor(B_TRANSPARENT_COLOR);
-	SetExplicitMinSize(BSize(640, 137));
-	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 137));
+	SetExplicitMinSize(BSize(S(640), S(137)));
+	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, S(137)));
 }
 
 PanelView::~PanelView()
@@ -256,30 +377,32 @@ void
 PanelView::LayoutParts(float w, float h)
 {
 	// .vfd: 1px border, padding 16px 20px, grid auto | 1fr | auto, gap 22px, centred rows
-	float x0 = 21, y0 = 17, ch = h - 34, right = w - 21;
-	BFont unit = Doto(13);
-	float unitW = std::max(SpacedWidth(unit, "RDS", 1.04f), SpacedWidth(unit, "MHz", 1.04f));
-	BFont sig = Doto(10);
-	float meterW = sig.StringWidth("SIG ") + 12 * 11 - 2;
-	float dialW = std::max(kSegW + 8 + unitW, meterW);
-	float dialTop = std::floor(y0 + (ch - 104) / 2);
+	// (page pixels; S() makes them screen pixels)
+	float x0 = S(21), y0 = S(17), ch = h - S(34), right = w - S(21);
+	BFont unit = Doto(S(13));
+	float unitW = std::max(SpacedWidth(unit, "RDS", S(1.04f)), SpacedWidth(unit, "MHz", S(1.04f)));
+	BFont sig = Doto(S(10));
+	float meterW = sig.StringWidth("SIG ") + S(12 * 11 - 2);
+	float dialW = std::max(S(kSegW) + S(8) + unitW, meterW);
+	float dialTop = std::floor(y0 + (ch - S(104)) / 2);
 	fSeg = BPoint(x0, dialTop);
-	fUnitX = x0 + kSegW + 8;
-	fMeters = BPoint(x0, dialTop + 68);
+	fUnitX = x0 + S(kSegW) + S(8);
+	fMeters = BPoint(x0, dialTop + S(68));
 
-	BFont band = Doto(15);
-	fBandW = std::max(44.0f, std::ceil(SpacedWidth(band, "FM", 0.75f) + 20));
-	float sideW = 44 + 8 + 3 * fBandW;
-	float sideX = std::floor(right - sideW), sideTop = std::floor(y0 + (ch - 98) / 2);
-	fPlay = BRect(sideX, sideTop, sideX + 43, sideTop + 43);
+	BFont band = Doto(S(15));
+	fBandW = std::max(S(44), std::ceil(SpacedWidth(band, "FM", S(0.75f)) + S(20)));
+	float sideW = S(44 + 8) + 3 * fBandW;
+	float sideX = std::floor(right - sideW), sideTop = std::floor(y0 + (ch - S(98)) / 2);
+	float bh = std::floor(S(44));
+	fPlay = BRect(sideX, sideTop, sideX + bh - 1, sideTop + bh - 1);
 	for (int i = 0; i < 3; i++)
-		fBands[i] = BRect(std::floor(sideX + 52 + i * fBandW), sideTop,
-			std::floor(sideX + 52 + (i + 1) * fBandW) - 1, sideTop + 43);
-	fMute = fPlay.OffsetByCopy(0, 54);
-	fBars = BRect(sideX + 54, fMute.top + 7, right - 2, fMute.top + 37);
+		fBands[i] = BRect(std::floor(sideX + S(52) + i * fBandW), sideTop,
+			std::floor(sideX + S(52) + (i + 1) * fBandW) - 1, sideTop + bh - 1);
+	fMute = fPlay.OffsetByCopy(0, std::floor(S(54)));
+	fBars = BRect(sideX + S(54), fMute.top + S(7), right - S(2), fMute.top + S(37));
 
-	fText0 = BPoint(std::floor(x0 + dialW + 22), std::floor(y0 + (ch - 87.4f) / 2));
-	fTextW = sideX - 22 - fText0.x;
+	fText0 = BPoint(std::floor(x0 + dialW + S(22)), std::floor(y0 + (ch - S(87.4f)) / 2));
+	fTextW = sideX - S(22) - fText0.x;
 }
 
 void
@@ -299,12 +422,12 @@ PanelView::DrawSegments(BView* v, bool glow)
 	struct Seg {
 		static void Fill(BView* v, BPoint o, float x, float y, float w, float h, float c)
 		{
-			const float tanSkew = 0.1051f;
+			const float tanSkew = 0.1051f, k = S(kSegK);
 			float px[8] = { x + c, x + w - c, x + w, x + w, x + w - c, x + c, x, x };
 			float py[8] = { y, y, y + c, y + h - c, y + h, y + h, y + h - c, y + c };
 			BPoint p[8];
 			for (int i = 0; i < 8; i++)
-				p[i] = BPoint(o.x + (px[i] + 6 - py[i] * tanSkew) * kSegK, o.y + py[i] * kSegK);
+				p[i] = BPoint(o.x + (px[i] + 6 - py[i] * tanSkew) * k, o.y + py[i] * k);
 			v->FillPolygon(p, 8);
 		}
 	};
@@ -333,59 +456,64 @@ PanelView::DrawParts(BView* v, bool glow)
 	DrawSegments(v, glow);
 
 	// ST / RDS / unit, bottom-aligned with the digits
-	BFont unit = Doto(13);
+	BFont unit = Doto(S(13));
 	v->SetFont(&unit);
-	float bottom = fSeg.y + kSegH - 4;
+	float bottom = fSeg.y + S(kSegH - 4);
 	const char* rows[3] = { "ST", "RDS", fUnit.c_str() };
 	bool lit[3] = { fPlaying && fFm, fRds, true };
 	for (int i = 0; i < 3; i++) {
-		float top = bottom - 13 - (2 - i) * 19;
+		float top = bottom - S(13 + (2 - i) * 19);
 		if (lit[i] != glow) continue;
 		v->SetHighColor(glow ? Gray(1) : Alpha(kVfd, kOff));
-		DrawSpaced(v, rows[i], BPoint(fUnitX, Baseline(unit, top, 13)), 1.04f);
+		DrawSpaced(v, rows[i], BPoint(fUnitX, Baseline(unit, top, S(13))), S(1.04f));
 	}
 
 	// SIG / L / R: label, then 12 cells of 9 x 4 (opacity .8)
-	BFont sig = Doto(10);
+	BFont sig = Doto(S(10));
 	v->SetFont(&sig);
 	const char* labels[3] = { "SIG ", "L   ", "R   " };
 	int values[3] = { fSignal, fLeft, fRight };
 	float cellX = fMeters.x + sig.StringWidth("SIG ");
 	for (int r = 0; r < 3; r++) {
-		float top = fMeters.y + r * 13;
+		float top = fMeters.y + S(r * 13);
 		if (glow) {
 			v->SetHighColor(Gray(0.8f));
-			v->DrawString(labels[r], BPoint(fMeters.x, Baseline(sig, top, 10)));
+			v->DrawString(labels[r], BPoint(fMeters.x, Baseline(sig, top, S(10))));
 		}
 		for (int i = 0; i < 12; i++) {
 			bool on = i < values[r];
 			if (on != glow) continue;
 			v->SetHighColor(glow ? Gray(0.8f) : Alpha(kVfd, kOff * 0.8f));
-			v->FillRect(BRect(cellX + i * 11, top + 3, cellX + i * 11 + 8, top + 6));
+			float cx = cellX + S(i * 11), cy = top + S(3);
+			if (gScale != 1) { // whole pixels: cells of one size
+				cx = std::floor(cx);
+				cy = std::floor(cy);
+			}
+			v->FillRect(BRect(cx, cy, cx + std::floor(S(9)) - 1, cy + std::floor(S(4)) - 1));
 		}
 	}
 
 	// station name (uppercase), RDS / schedule line, status
 	if (glow) {
-		BFont ps = Doto(34);
+		BFont ps = Doto(S(34));
 		v->SetFont(&ps);
 		BString name(Upper(fStation).c_str());
 		ps.TruncateString(&name, B_TRUNCATE_END, fTextW);
 		v->SetHighColor(Gray(1));
-		v->DrawString(name.String(), BPoint(fText0.x, Baseline(ps, fText0.y, 35.7f)));
-		BFont rt = Doto(16);
+		v->DrawString(name.String(), BPoint(fText0.x, Baseline(ps, fText0.y, S(35.7f))));
+		BFont rt = Doto(S(16));
 		v->SetFont(&rt);
 		BString t(fText.c_str());
 		rt.TruncateString(&t, B_TRUNCATE_END, fTextW);
 		v->SetHighColor(Gray(0.85f));
-		v->DrawString(t.String(), BPoint(fText0.x, Baseline(rt, fText0.y + 39.7f, 24.8f)));
+		v->DrawString(t.String(), BPoint(fText0.x, Baseline(rt, fText0.y + S(39.7f), S(24.8f))));
 	} else {
-		BFont st = Doto(13, 600); // .status has no glow
+		BFont st = Doto(S(13), 600); // .status has no glow
 		v->SetFont(&st);
 		BString s(fStatus.c_str());
 		st.TruncateString(&s, B_TRUNCATE_END, fTextW);
 		v->SetHighColor(Alpha(kVfd, 0.6f));
-		v->DrawString(s.String(), BPoint(fText0.x, Baseline(st, fText0.y + 70.5f, 16.9f)));
+		v->DrawString(s.String(), BPoint(fText0.x, Baseline(st, fText0.y + S(70.5f), S(16.9f))));
 	}
 
 	// play / stop and mute buttons
@@ -396,38 +524,38 @@ PanelView::DrawParts(BView* v, bool glow)
 			v->SetHighColor(kBtnBg);
 			v->FillRect(r);
 			v->SetHighColor(kBtnLine);
-			v->StrokeRect(r);
+			Border(v, r, T(1));
 			continue;
 		}
 		// 20 x 20 icon centred, coordinates from the page's SVGs
-		BPoint o(r.left + 12, r.top + 12);
+		BPoint o(r.left + S(12), r.top + S(12));
+		struct { BPoint o; BPoint operator()(float x, float y) const { return o + BPoint(S(x), S(y)); } } at = { o };
 		v->SetHighColor(Gray(1));
 		if (i == 0) {
 			if (fPlaying)
-				v->FillRect(BRect(o.x + 4, o.y + 4, o.x + 16, o.y + 16));
+				v->FillRect(BRect(o.x + S(4), o.y + S(4), o.x + E(16), o.y + E(16)));
 			else {
-				BPoint p[3] = { o + BPoint(5, 3), o + BPoint(17, 10), o + BPoint(5, 17) };
+				BPoint p[3] = { at(5, 3), at(17, 10), at(5, 17) };
 				v->FillPolygon(p, 3);
 			}
 			continue;
 		}
-		BPoint p[6] = { o + BPoint(2, 7), o + BPoint(6, 7), o + BPoint(11, 3), o + BPoint(11, 17),
-			o + BPoint(6, 13), o + BPoint(2, 13) };
+		BPoint p[6] = { at(2, 7), at(6, 7), at(11, 3), at(11, 17), at(6, 13), at(2, 13) };
 		v->FillPolygon(p, 6);
 		if (fMuted || fVolume == 0) {
-			v->SetPenSize(1.8f);
-			v->StrokeLine(o + BPoint(13, 7), o + BPoint(18, 13));
-			v->StrokeLine(o + BPoint(18, 7), o + BPoint(13, 13));
+			v->SetPenSize(S(1.8f));
+			v->StrokeLine(at(13, 7), at(18, 13));
+			v->StrokeLine(at(18, 7), at(13, 13));
 		} else {
-			v->SetPenSize(1.6f);
-			v->StrokeArc(o + BPoint(9.93f, 10), 5, 5, -44.4f, 88.8f);
-			v->StrokeArc(o + BPoint(9.69f, 10), 8, 8, -43.4f, 86.8f);
+			v->SetPenSize(S(1.6f));
+			v->StrokeArc(at(9.93f, 10), S(5), S(5), -44.4f, 88.8f);
+			v->StrokeArc(at(9.69f, 10), S(8), S(8), -43.4f, 86.8f);
 		}
 		v->SetPenSize(1);
 	}
 
 	// FM | AM | SW
-	BFont band = Doto(15);
+	BFont band = Doto(S(15));
 	v->SetFont(&band);
 	const char* bands[3] = { "FM", "AM", "SW" };
 	if (!glow) {
@@ -436,25 +564,29 @@ PanelView::DrawParts(BView* v, bool glow)
 			v->FillRect(fBands[i]);
 		}
 		v->SetHighColor(kBtnLine);
-		v->StrokeRect(BRect(fBands[0].left, fBands[0].top, fBands[2].right, fBands[2].bottom));
+		Border(v, BRect(fBands[0].left, fBands[0].top, fBands[2].right, fBands[2].bottom), T(1));
 		for (int i = 1; i < 3; i++)
-			v->StrokeLine(BPoint(fBands[i].left, fBands[i].top), BPoint(fBands[i].left, fBands[i].bottom));
+			VLine(v, fBands[i].left, fBands[i].top, fBands[i].bottom, T(1));
 	}
 	for (int i = 0; i < 3; i++) {
 		bool on = fBand == bands[i];
 		if (on != glow) continue;
 		v->SetHighColor(glow ? Gray(1) : Alpha(kVfd, 0.35f));
-		float tw = SpacedWidth(band, bands[i], 0.75f);
+		float tw = SpacedWidth(band, bands[i], S(0.75f));
 		DrawSpaced(v, bands[i], BPoint(std::floor((fBands[i].left + fBands[i].right + 1 - tw) / 2 + 0.4f),
-			Baseline(band, fBands[i].top + 1, 42)), 0.75f);
+			Baseline(band, fBands[i].top + S(1), S(42))), S(0.75f));
 	}
 
 	// volume bars: 12, rising 8..24.5px, each up to 10px wide, 2px apart
-	float bw = std::min(10.0f, (fBars.Width() - 22) / 12);
+	float bw = std::min(S(10), (fBars.Width() - S(22)) / 12);
 	for (int i = 0; i < 12; i++) {
 		bool on = !fMuted && i < fVolume;
 		if (on != glow) continue;
-		float x = fBars.left + i * (bw + 2), hgt = 8 + i * 1.5f;
+		float x = fBars.left + i * (bw + S(2)), hgt = S(8 + i * 1.5f);
+		if (gScale != 1) { // whole pixels: bars of one width, evenly spaced
+			x = std::floor(x);
+			hgt = std::floor(hgt);
+		}
 		v->SetHighColor(glow ? Gray(1) : Alpha(kVfd, kOff));
 		v->FillRect(BRect(x, fBars.bottom - hgt + 1, x + bw - 1, fBars.bottom));
 	}
@@ -484,22 +616,23 @@ PanelView::Render()
 		// 1px #23302f border, inset 4px #0a0f0f ring, inset 30px rgba(0,0,0,.8) shadow
 		fBg.assign((size_t)W * H, 0);
 		float cx = W * 0.3f, cy = H * 0.2f, rx = W * 1.2f, ry = H * 1.4f;
-		float iw = W - 2, ih = H - 2;
+		const int b1 = (int)T(1), b5 = (int)T(5);
+		float iw = W - 2 * b1, ih = H - 2 * b1, sigma = S(15) * 1.41421f;
 		for (int y = 0; y < H; y++)
 			for (int x = 0; x < W; x++) {
 				float t = std::min(1.0f, std::sqrt(((x - cx) / rx) * ((x - cx) / rx)
 					+ ((y - cy) / ry) * ((y - cy) / ry)) / 0.7f);
 				float c[3] = { 15 + (5 - 15) * t, 35 + (11 - 35) * t, 33 + (11 - 33) * t };
-				if (x == 0 || y == 0 || x == W - 1 || y == H - 1) {
+				if (x < b1 || y < b1 || x >= W - b1 || y >= H - b1) {
 					c[0] = 0x23; c[1] = 0x30; c[2] = 0x2f;
-				} else if (x < 5 || y < 5 || x >= W - 5 || y >= H - 5) {
+				} else if (x < b5 || y < b5 || x >= W - b5 || y >= H - b5) {
 					c[0] = 0x0a; c[1] = 0x0f; c[2] = 0x0f;
 				} else {
 					// distance to each inner edge -> inside probability of a 15px gaussian
-					float d[4] = { x - 1.0f, y - 1.0f, iw - x, ih - y };
+					float d[4] = { (float)(x - b1), (float)(y - b1), iw - x, ih - y };
 					float in = 1;
 					for (int k = 0; k < 4; k++)
-						in *= 0.5f * (1 + std::erf(d[k] / (15 * 1.41421f)));
+						in *= 0.5f * (1 + std::erf(d[k] / sigma));
 					float a = 0.8f * (1 - in);
 					for (int k = 0; k < 3; k++) c[k] *= 1 - a;
 				}
@@ -537,15 +670,16 @@ PanelView::Render()
 	}
 	g1 = m;
 	g2 = m;
-	Blur(g1, W, H, 1);
-	Blur(g2, W, H, 6);
+	Blur(g1, W, H, (int)T(1));
+	Blur(g2, W, H, (int)T(6));
 
 	// ::after: scanlines every 3px (rgba(0,0,0,.22)), sheen linear-gradient(160deg, rgba(255,255,255,.06), transparent 40%)
 	float sn = 0.342f, cs = 0.940f, len = std::fabs(W * sn) + std::fabs(H * cs);
+	const int scanEvery = (int)T(3), scanLine = (int)T(1);
 	for (int y = 0; y < H; y++) {
 		const uint8* lrow = (const uint8*)fLayer->Bits() + y * fLayer->BytesPerRow();
 		uint8* orow = (uint8*)fOut->Bits() + y * fOut->BytesPerRow();
-		bool scan = (H - 1 - y) % 3 == 0;
+		bool scan = (H - 1 - y) % scanEvery < scanLine;
 		for (int x = 0; x < W; x++) {
 			size_t i = (size_t)y * W + x;
 			float ga = 1 - (1 - 0.9f * std::min(1.0f, g1[i])) * (1 - 0.45f * std::min(1.0f, g2[i]));
@@ -600,7 +734,7 @@ PanelView::MouseDown(BPoint where)
 		Window()->PostMessage(&msg);
 		return;
 	}
-	if (fBars.InsetByCopy(0, -7).Contains(where)) {
+	if (fBars.InsetByCopy(0, -S(7)).Contains(where)) {
 		// nearest bar by x, so the gaps are clickable too; the lit top bar again lowers by one
 		int n = (int)std::ceil((where.x - fBars.left) / fBars.Width() * 12);
 		n = std::max(1, std::min(12, n));
@@ -615,7 +749,7 @@ PanelView::MouseDown(BPoint where)
 
 namespace {
 
-const int kWfWidth = 1024, kWfHeight = 400;
+const int kWfWidth = 1024, kWfHeight = 400; // page pixels: columns, lines kept
 const rgb_color kFigBg = { 13, 14, 16, 255 };      // #0d0e10
 const rgb_color kCInk = { 232, 233, 235, 255 };    // canvas ink #e8e9eb
 const rgb_color kCMute = { 139, 144, 152, 255 };   // canvas mute #8b9098
@@ -650,10 +784,15 @@ WaterfallView::WaterfallView()
 {
 	InitLut();
 	SetViewColor(B_TRANSPARENT_COLOR);
-	fBitmap = new BBitmap(BRect(0, 0, kWfWidth - 1, kWfHeight - 1), B_RGB32);
+	// screen resolution: a column per screen pixel, each spectrum line
+	// fRowH screen rows tall, so it is drawn sharp rather than stretched
+	fBW = (int)std::floor(S(kWfWidth) + 0.5f);
+	fRowH = (int)T(1);
+	fBH = kWfHeight * fRowH;
+	fBitmap = new BBitmap(BRect(0, 0, fBW - 1, fBH - 1), B_RGB32);
 	Clear();
-	SetExplicitMinSize(BSize(200, 124));
-	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 124));
+	SetExplicitMinSize(BSize(S(200), S(124)));
+	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, S(124)));
 }
 
 WaterfallView::~WaterfallView()
@@ -665,7 +804,7 @@ void
 WaterfallView::Clear()
 {
 	uint32* p = (uint32*)fBitmap->Bits();
-	for (int i = 0; i < kWfWidth * kWfHeight; i++) p[i] = 0xff000014;
+	for (int i = 0, px = (int)(fBitmap->BitsLength() / 4); i < px; i++) p[i] = 0xff000014;
 	fRows = 0;
 	fCf = fSr = 0;
 	Invalidate();
@@ -697,30 +836,33 @@ WaterfallView::AddRow(const float* f, size_t n, double cf, double sr)
 		fSr = sr;
 		if (had) { // new window: start over
 			uint32* p = (uint32*)fBitmap->Bits();
-			for (int i = 0; i < kWfWidth * kWfHeight; i++) p[i] = 0xff000014;
+			for (int i = 0, px = (int)(fBitmap->BitsLength() / 4); i < px; i++) p[i] = 0xff000014;
 			fRows = 0;
 		}
 	}
-	std::vector<float> col(kWfWidth);
-	for (int x = 0; x < kWfWidth; x++) {
-		size_t i0 = (size_t)((double)x / kWfWidth * n);
-		size_t i1 = std::max(i0 + 1, (size_t)((double)(x + 1) / kWfWidth * n));
+	const int bw = fBW;
+	std::vector<float> col(bw);
+	for (int x = 0; x < bw; x++) {
+		size_t i0 = (size_t)((double)x / bw * n);
+		size_t i1 = std::max(i0 + 1, (size_t)((double)(x + 1) / bw * n));
 		float m = -200;
 		for (size_t i = i0; i < i1 && i < n; i++) m = std::max(m, f[i]);
 		col[x] = m;
 	}
 	std::vector<float> srt(col);
-	std::nth_element(srt.begin(), srt.begin() + kWfWidth / 5, srt.end());
-	float lo = srt[kWfWidth / 5];
+	std::nth_element(srt.begin(), srt.begin() + bw / 5, srt.end());
+	float lo = srt[bw / 5];
 	fFloor = fRows ? fFloor * 0.95f + lo * 0.05f : lo;
 	fRows++;
 	uint32* p = (uint32*)fBitmap->Bits();
 	int bpr = fBitmap->BytesPerRow() / 4;
-	memmove(p + bpr, p, (size_t)bpr * 4 * (kWfHeight - 1));
-	for (int x = 0; x < kWfWidth; x++) {
+	memmove(p + bpr * fRowH, p, (size_t)bpr * 4 * (fBH - fRowH));
+	for (int x = 0; x < bw; x++) {
 		int v = (int)std::floor((col[x] - fFloor + 3) / 50 * 255 + 0.5f);
 		p[x] = gLut[std::max(0, std::min(255, v))];
 	}
+	for (int r = 1; r < fRowH; r++)
+		memcpy(p + bpr * r, p, bw * 4);
 	Invalidate();
 }
 
@@ -744,26 +886,27 @@ WaterfallView::Draw(BRect)
 {
 	// .fig: 124px, 1px --line border, #0d0e10; inside it the page's canvas
 	BRect b = Bounds();
+	const float b1 = T(1);
 	SetHighColor(kLine);
-	StrokeRect(b);
+	Border(this, b, b1);
 	SetHighColor(kFigBg);
-	FillRect(b.InsetByCopy(1, 1));
-	SetOrigin(1, 1);
-	float W = b.Width() - 1, H = b.Height() - 1;
-	const float top = 30, scaleY = H - 24;
+	FillRect(b.InsetByCopy(b1, b1));
+	SetOrigin(b1, b1);
+	float W = b.Width() + 1 - 2 * b1, H = b.Height() + 1 - 2 * b1;
+	const float top = S(30), scaleY = H - S(24);
 	double lo = Lo(), hi = Hi();
 	fHits.clear();
 
-	float wh = std::min((float)kWfHeight, scaleY - top);
+	float wh = std::min((float)fBH, scaleY - top);
 	if (fRows > 0)
-		DrawBitmap(fBitmap, BRect(0, 0, kWfWidth - 1, wh - 1), BRect(0, top, W - 1, top + wh - 1));
+		DrawBitmap(fBitmap, BRect(0, 0, fBW - 1, wh - 1), BRect(0, top, W - 1, top + wh - 1));
 	else {
-		BFont f = Geist(14);
+		BFont f = Geist(S(14));
 		SetFont(&f);
 		SetHighColor(kCMute);
 		SetLowColor(kFigBg);
 		DrawString(fMessage.c_str(), BPoint(std::floor((W - f.StringWidth(fMessage.c_str())) / 2),
-			std::floor((top + scaleY) / 2 + 5)));
+			std::floor((top + scaleY) / 2 + S(5))));
 	}
 	SetHighColor(kFigBg);
 	FillRect(BRect(0, scaleY, W, H));
@@ -771,7 +914,7 @@ WaterfallView::Draw(BRect)
 
 	SetLowColor(kFigBg);
 	// scale: a label roughly every 90px
-	double span = hi - lo, want = span * 90 / std::max(W, 1.0f);
+	double span = hi - lo, want = span * S(90) / std::max(W, 1.0f);
 	double mag = std::pow(10.0, std::floor(std::log10(want)));
 	double major = 10 * mag;
 	const double ks[3] = { 1, 2, 5 };
@@ -779,24 +922,24 @@ WaterfallView::Draw(BRect)
 	char first[32];
 	snprintf(first, sizeof(first), "%g", major);
 	double minor = major / (first[0] == '2' ? 4 : 5);
-	BFont sf = Geist(12);
+	BFont sf = Geist(S(12));
 	SetFont(&sf);
 	SetHighColor(kCMute);
 	for (double f = std::ceil(lo / minor) * minor; f <= hi; f += minor) {
 		float X = (float)((f - lo) / span * W);
 		bool isMaj = std::fabs(f / major - std::floor(f / major + 0.5)) < 1e-6;
-		StrokeLine(BPoint(std::floor(X), scaleY), BPoint(std::floor(X), scaleY + (isMaj ? 7 : 2)));
+		VLine(this, std::floor(X), scaleY, scaleY + E(isMaj ? 7 : 2), b1);
 		if (!isMaj) continue;
 		char l[32];
 		if (span > 4e6 || fFm)
 			snprintf(l, sizeof(l), "%.*f", major >= 1e6 ? 0 : major >= 1e5 ? 1 : 2, f / 1e6);
 		else
 			snprintf(l, sizeof(l), "%d", (int)std::floor(f / 1e3 + 0.5));
-		DrawString(l, BPoint(std::floor(X - sf.StringWidth(l) / 2), H - 4));
+		DrawString(l, BPoint(std::floor(X - sf.StringWidth(l) / 2), H - S(4)));
 	}
 
 	// station labels: the tuned one first, then any that fit
-	BFont lf = Geist(11);
+	BFont lf = Geist(S(11));
 	SetFont(&lf);
 	std::vector<int> order;
 	for (size_t i = 0; i < fFreqs.size(); i++)
@@ -810,8 +953,8 @@ WaterfallView::Draw(BRect)
 		float X = (float)((fFreqs[i] - lo) / span * W);
 		bool cur = i == fCurrent;
 		SetHighColor(cur ? kAcc : kCInk);
-		FillRect(BRect(std::floor(X), 20, std::floor(X), 25));
-		float a = X - 6, c = X + 6;
+		FillRect(BRect(std::floor(X), S(20), std::floor(X) + b1 - 1, E(25)));
+		float a = X - S(6), c = X + S(6);
 		// unnamed "<city> 88.0MHz": the frequency is enough here
 		std::string t = fNames[i];
 		size_t sp = t.rfind(' ');
@@ -824,18 +967,18 @@ WaterfallView::Draw(BRect)
 			bs << "…";
 		}
 		float w = lf.StringWidth(bs.String());
-		float tx = std::max(w / 2 + 2, std::min(W - w / 2 - 2, X));
-		float l = tx - w / 2 - 3, r = tx + w / 2 + 3;
+		float tx = std::max(w / 2 + S(2), std::min(W - w / 2 - S(2), X));
+		float l = tx - w / 2 - S(3), r = tx + w / 2 + S(3);
 		bool free = true;
 		for (size_t j = 0; j < taken.size() && free; j++)
 			free = !(l < taken[j].second && r > taken[j].first);
 		if (free) {
-			DrawString(bs.String(), BPoint(std::floor(tx - w / 2), 14));
+			DrawString(bs.String(), BPoint(std::floor(tx - w / 2), S(14)));
 			taken.push_back(std::make_pair(l, r));
 			a = std::min(a, l);
 			c = std::max(c, r);
 		}
-		Hit h = { a + 1, c + 1, i };
+		Hit h = { a + b1, c + b1, i };
 		fHits.push_back(h);
 	}
 
@@ -844,14 +987,20 @@ WaterfallView::Draw(BRect)
 		double f = fFreqs[fCurrent];
 		if (f >= lo && f <= hi) {
 			float X = (float)((f - lo) / span * W);
-			float bw = std::max(3.0f, (float)(fBw / span * W));
+			float bw = std::max(S(3), (float)(fBw / span * W));
 			SetDrawingMode(B_OP_ALPHA);
 			SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
 			SetHighColor(Alpha(kAcc, 0.7f));
-			StrokeRect(BRect(X - bw / 2, top, X + bw / 2, scaleY - 1));
+			BRect box(X - bw / 2, top, X + bw / 2, scaleY - 1);
+			if (b1 > 1) { // whole pixels for the filled edges
+				box.left = std::floor(box.left);
+				box.right = std::floor(box.right);
+			}
+			Border(this, box, b1);
 			SetDrawingMode(B_OP_COPY);
 			SetHighColor(kAcc);
-			FillRect(BRect(std::floor(X) - 1, top, std::floor(X), scaleY - 1));
+			float t2 = T(2), x2 = std::floor(X) - std::floor(t2 / 2);
+			FillRect(BRect(x2, top, x2 + t2 - 1, scaleY - 1));
 		}
 	}
 	SetOrigin(0, 0);
@@ -860,7 +1009,7 @@ WaterfallView::Draw(BRect)
 void
 WaterfallView::MouseDown(BPoint where)
 {
-	if (where.y > 31) return;
+	if (where.y > T(1) + S(30)) return;
 	int best = -1;
 	float bd = 1e9;
 	for (size_t i = 0; i < fHits.size(); i++)
@@ -884,7 +1033,7 @@ SearchText::SearchText()
 	SetStylable(false);
 	SetViewColor(kPanel);
 	SetLowColor(kPanel);
-	BFont f = Geist(16);
+	BFont f = Geist(S(16));
 	SetFontAndColor(&f, B_FONT_ALL, &kInk);
 	DisallowChar(B_ENTER);
 	DisallowChar(B_TAB);
@@ -894,7 +1043,7 @@ void
 SearchText::Draw(BRect update)
 {
 	BTextView::Draw(update);
-	BFont f = Geist(16);
+	BFont f = Geist(S(16));
 	SetFont(&f);
 	SetDrawingMode(B_OP_OVER);
 	font_height fh;
@@ -980,8 +1129,8 @@ SearchView::SearchView()
 	SetViewColor(kPanel);
 	fText = new SearchText();
 	AddChild(fText);
-	SetExplicitMinSize(BSize(300, 45));
-	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 45));
+	SetExplicitMinSize(BSize(S(300), S(45)));
+	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, S(45)));
 }
 
 const char* SearchView::Text() { return fText->Text(); }
@@ -1008,16 +1157,16 @@ void
 SearchView::FrameResized(float w, float h)
 {
 	// input: 16px Geist, padding 12px 90px 12px 40px (more when the count is wider)
-	float cw = Geist(13).StringWidth(fCount.c_str()) + 24;
-	fText->MoveTo(40, 1);
-	fText->ResizeTo(std::max(10.0f, w - 40 - std::max(90.0f, cw)), h - 2);
+	float cw = Geist(S(13)).StringWidth(fCount.c_str()) + S(24), b1 = T(1);
+	fText->MoveTo(S(40), b1);
+	fText->ResizeTo(std::max(S(10), w - S(40) - std::max(S(90), cw)), h - 2 * b1);
 	font_height fh;
-	Geist(16).GetHeight(&fh);
+	Geist(S(16)).GetHeight(&fh);
 	float lh = std::ceil(fh.ascent + fh.descent + fh.leading);
 	BRect tr = fText->Bounds();
 	tr.top = std::floor((tr.Height() - lh) / 2);
 	tr.bottom = tr.top + lh;
-	tr.right = 4000;
+	tr.right = S(4000);
 	fText->SetTextRect(tr);
 }
 
@@ -1032,25 +1181,25 @@ SearchView::Draw(BRect)
 {
 	BRect b = Bounds();
 	SetHighColor(fText->IsFocus() ? kAcc : kLine);
-	StrokeRect(b);
+	Border(this, b, T(1));
 	// magnifier, 18px at left 12px (viewBox 24, stroke 2)
-	float k = 0.75f, ox = 12, oy = std::floor((b.Height() - 18) / 2);
+	float k = S(0.75f), ox = S(12), oy = std::floor((b.Height() - S(18)) / 2);
 	SetHighColor(kMute);
-	SetPenSize(1.5f);
+	SetPenSize(S(1.5f));
 	StrokeEllipse(BPoint(ox + 10.5f * k, oy + 10.5f * k), 6.5f * k, 6.5f * k);
 	StrokeLine(BPoint(ox + 15.5f * k, oy + 15.5f * k), BPoint(ox + 21 * k, oy + 21 * k));
 	SetPenSize(1);
-	BFont f = Geist(13);
+	BFont f = Geist(S(13));
 	SetFont(&f);
 	SetLowColor(kPanel);
-	DrawString(fCount.c_str(), BPoint(b.right - 12 - f.StringWidth(fCount.c_str()), Baseline(f, 0, b.Height() + 1)));
+	DrawString(fCount.c_str(), BPoint(b.right - S(12) - f.StringWidth(fCount.c_str()), Baseline(f, 0, b.Height() + 1)));
 }
 
 // #pragma mark - station table
 
 namespace {
 
-const float kRowH = 40;  // 15px * 1.55 + 2 * 8px padding + 1px border
+const float kRowH = 40;  // 15px * 1.55 + 2 * 8px padding + 1px border (page pixels)
 const rgb_color kHover = { 37, 40, 44, 255 };     // #25282c
 const rgb_color kPlaying = { 58, 34, 24, 255 };   // #3a2218
 
@@ -1100,7 +1249,12 @@ DrawFlag(BView* v, const std::string& cc, float x, float base)
 	if (b == NULL) return;
 	v->SetDrawingMode(B_OP_ALPHA);
 	v->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-	v->DrawBitmap(b, BPoint(x, base - 11));
+	// 16 x 12 page pixels; the 2x set at 2x, filtered down or up otherwise
+	BRect to(x, base - S(11), x + E(15), base - S(11) + E(11));
+	if (b->Bounds().Width() == to.Width() && b->Bounds().Height() == to.Height())
+		v->DrawBitmap(b, to.LeftTop());
+	else
+		v->DrawBitmap(b, b->Bounds(), to, B_FILTER_BITMAP_BILINEAR);
 	v->SetDrawingMode(B_OP_COPY);
 }
 
@@ -1123,7 +1277,7 @@ void
 StationItem::Update(BView* owner, const BFont* font)
 {
 	BListItem::Update(owner, font);
-	SetHeight(message.empty() ? kRowH : 71);
+	SetHeight(std::floor(S(message.empty() ? kRowH : 71)));
 }
 
 void
@@ -1136,48 +1290,54 @@ StationItem::DrawItem(BView* v, BRect r, bool)
 	v->FillRect(r);
 	v->SetLowColor(bg);
 	v->SetHighColor(kLine);
-	v->StrokeLine(BPoint(r.left, r.bottom), BPoint(r.right, r.bottom));
-	BFont g = Geist(15);
+	if (T(1) == 1)
+		v->StrokeLine(BPoint(r.left, r.bottom), BPoint(r.right, r.bottom));
+	else
+		v->FillRect(BRect(r.left, r.bottom - T(1) + 1, r.right, r.bottom));
+	BFont g = Geist(S(15));
 	if (!message.empty()) {
 		v->SetFont(&g);
 		v->SetHighColor(kMute);
 		v->DrawString(message.c_str(), BPoint(r.left + std::floor((r.Width() - g.StringWidth(message.c_str())) / 2),
-			Baseline(g, r.top + 24, 23.25f)));
+			Baseline(g, r.top + S(24), S(23.25f))));
 		return;
 	}
 	if (IsSelected() && !playing) { // keyboard focus: 2px --acc outline inside
 		v->SetHighColor(kAcc);
-		v->StrokeRect(r);
-		v->StrokeRect(r.InsetByCopy(1, 1));
+		if (T(1) == 1) {
+			v->StrokeRect(r);
+			v->StrokeRect(r.InsetByCopy(1, 1));
+		} else
+			Border(v, r, T(2));
 	}
-	float base = Baseline(g, r.top + 8, 23.25f), W = r.Width() + 1;
+	float base = Baseline(g, r.top + S(8), S(23.25f)), W = r.Width() + 1;
 
 	// frequency, right-aligned, with a small unit
-	BFont fq = Geist(15, 500), un = Geist(12);
-	float uw = un.StringWidth(unit.c_str()), right = r.left + 81;
+	BFont fq = Geist(S(15), 500), un = Geist(S(12));
+	float uw = un.StringWidth(unit.c_str()), right = r.left + S(81);
 	v->SetFont(&un);
 	v->SetHighColor(kMute);
 	v->DrawString(unit.c_str(), BPoint(right - uw, base));
 	v->SetFont(&fq);
 	v->SetHighColor(playing ? kAcc : kInk);
-	v->DrawString(freq.c_str(), BPoint(right - uw - 3 - fq.StringWidth(freq.c_str()), base));
+	v->DrawString(freq.c_str(), BPoint(right - uw - S(3) - fq.StringWidth(freq.c_str()), base));
 
 	float nx = r.left + StationListView::NameX(W), dx = r.left + StationListView::DescX(W),
 		wx = r.left + StationListView::WhereX(W);
-	BFont nm = Geist(15, 700);
+	BFont nm = Geist(S(15), 700);
 	float x = nx;
 	if (!nameCc.empty() && Flag(nameCc) != NULL) {
 		DrawFlag(v, nameCc, x, base);
-		x += 16 + nm.StringWidth(" ");
+		x += S(16) + nm.StringWidth(" ");
 	}
-	DrawMarked(v, nm, name, match, x, base, dx - 24 - x, kInk);
-	DrawMarked(v, g, desc, match, dx, base, std::min(260.0f, wx - 24 - dx), kMute);
+	DrawMarked(v, nm, name, match, x, base, dx - S(24) - x, kInk);
+	DrawMarked(v, g, desc, match, dx, base, std::min(S(260), wx - S(24) - dx), kMute);
 	x = wx;
 	if (Flag(whereCc) != NULL) {
 		DrawFlag(v, whereCc, x, base);
-		x += 16 + g.StringWidth(" ");
+		x += S(16) + g.StringWidth(" ");
 	}
-	DrawMarked(v, g, where, match, x, base, std::min(260.0f, r.right - 12 - x), filtered ? kAcc : kMute);
+	DrawMarked(v, g, where, match, x, base, std::min(S(260), r.right - S(12) - x), filtered ? kAcc : kMute);
 }
 
 StationListView::StationListView()
@@ -1202,9 +1362,9 @@ StationListView::Thumb()
 {
 	BRect b = Bounds();
 	float total = MaxScroll() + b.Height() + 1, h = b.Height() + 1;
-	float th = std::max(28.0f, h * h / total);
+	float th = std::max(S(28), h * h / total);
 	float ty = b.top + (MaxScroll() > 0 ? b.top / MaxScroll() * (h - th) : 0);
-	return BRect(b.right - 9, ty + 2, b.right - 3, ty + th - 3);
+	return BRect(b.right - S(9), ty + S(2), b.right - S(3), ty + th - S(3));
 }
 
 void
@@ -1237,7 +1397,7 @@ StationListView::Draw(BRect update)
 	SetDrawingMode(B_OP_ALPHA);
 	SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
 	SetHighColor(255, 255, 255, fDragging ? 110 : 60);
-	FillRoundRect(Thumb(), 3, 3);
+	FillRoundRect(Thumb(), S(3), S(3));
 	SetDrawingMode(B_OP_COPY);
 }
 
@@ -1245,7 +1405,7 @@ void
 StationListView::MouseDown(BPoint where)
 {
 	MakeFocus(true);
-	if (MaxScroll() > 0 && where.x > Bounds().right - 12) {
+	if (MaxScroll() > 0 && where.x > Bounds().right - S(12)) {
 		BRect t = Thumb();
 		if (where.y < t.top || where.y > t.bottom) // page up / down
 			ScrollClamped(Bounds().top + (where.y < t.top ? -1 : 1) * Bounds().Height() * 0.9f);
@@ -1277,7 +1437,7 @@ StationListView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
 	if (fDragging) {
 		BRect b = Bounds();
-		float h = b.Height() + 1, th = Thumb().Height() + 5;
+		float h = b.Height() + 1, th = Thumb().Height() + S(5);
 		float y = where.y - b.top - fDragOffset;
 		if (h > th) ScrollClamped(y / (h - th) * MaxScroll());
 		return;
@@ -1297,7 +1457,7 @@ StationListView::MessageReceived(BMessage* msg)
 	if (msg->what == B_MOUSE_WHEEL_CHANGED) {
 		float dy = 0;
 		if (msg->FindFloat("be:wheel_delta_y", &dy) == B_OK && dy != 0)
-			ScrollClamped(Bounds().top + dy * kRowH * 2);
+			ScrollClamped(Bounds().top + dy * S(kRowH) * 2);
 		return;
 	}
 	BListView::MessageReceived(msg);

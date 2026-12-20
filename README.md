@@ -79,7 +79,9 @@ on Windows with the .NET 10 SDK (`.github/workflows/windows.yml` does this for b
 ![RenkuOS](docs/screenshots/renkuos.png)
 
 A native Be API application with the same panel, waterfall and station list, for
-x86_64, arm64 and 32-bit x86 (x86_gcc2 hybrid).
+x86_64, arm64 and 32-bit x86 (x86_gcc2 hybrid). From 1.2.0 it follows the
+system's UI scale (150%, 200%) and is drawn at twice the size, sharp, on a
+Retina screen.
 
 **From the package repository** (recommended: `pkgman update` keeps it current):
 

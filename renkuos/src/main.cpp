@@ -47,7 +47,8 @@ public:
 		std::string error;
 		std::string data = FindData();
 		LoadReceivers(data, receivers, error);
-		Theme::LoadFlags(data.substr(0, data.rfind('/') + 1) + "flags.bin");
+		Theme::InitScale();
+		Theme::LoadFlags(data.substr(0, data.rfind('/') + 1));
 		(new MainWindow(receivers, error))->Show();
 	}
 };
