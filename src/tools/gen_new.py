@@ -6,7 +6,10 @@ import wikifm, hashlib
 
 SCAN = c.DATA + '/scan/'
 # receivers that no longer play in a browser (dead kiwisdr.com proxy, or the Kiwi drops non-native clients after ~10 s)
-DROP = {'chiba-kiwi', 'friesland-kiwi', 'conzano-kiwi', 'mayo-kiwi', 'adachi-kiwi', 'pardinho-kiwi'}
+DROP = {'chiba-kiwi', 'friesland-kiwi', 'conzano-kiwi', 'mayo-kiwi', 'adachi-kiwi', 'pardinho-kiwi',
+        # gone by 2026-12-20 (check_receivers.py: no answer on repeated tries)
+        'saarbrucken', 'beidweiler', 'bangalore', 'chaumont', 'danville',
+        'fuerteventura-kiwi', 'palhoca-kiwi', 'chaam-kiwi', 'nowra-kiwi'}
 REC = [r for r in c.load_receivers() if r['key'] not in DROP]
 
 # Japanese MW from Wikipedia (station, region)

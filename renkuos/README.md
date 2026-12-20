@@ -49,6 +49,10 @@ regenerate them.
 
 ## Changes
 
+- 1.2.0-2: receiver data only. New profile ids for the receivers that had
+  renamed their bands (Lorqui, Washington, Essen, Bradford, Beograd, Boecillo,
+  Paderborn, Malaga FM, West Allis), so their stations play again; nine
+  receivers that no longer answer removed; 105 receivers.
 - 1.2.0: scales with the system's UI scale, 2x on a Retina screen (see above);
   sharp waterfall and flags at 2x. Unchanged at 100%.
   Switching an OpenWebRX receiver to another band no longer shows the old

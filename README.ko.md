@@ -6,7 +6,7 @@
 방송을 듣는 앱입니다. 방송국을 고르면 앱이 그 수신기를 알아서 맞춥니다. 계정이나
 플러그인은 필요 없습니다.
 
-- 36개국의 수신기 114곳: FM 848, AM 370, 단파 2,140개 항목
+- 34개국의 수신기 105곳: FM 831, AM 308, 단파 1,843개 항목
 - 라디오 표시창: 7세그먼트 주파수, RDS 이름과 텍스트, 신호 세기와 L/R 미터
 - 수신기 대역의 실시간 워터폴과 방송국 라벨. 라벨을 누르면 그 방송국으로 바뀝니다.
 - 방송국, 장르, 지역, 주파수로 검색. 지역을 누르면 그 수신기의 방송만 보입니다.
@@ -109,7 +109,7 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 | --- | --- |
 | `index.html` | 빌드된 웹 앱(템플릿과 데이터가 한 파일에. 릴리스 파일명은 `rworldsdr.html`) |
 | `src/template.html` | 페이지 소스. 방송국 데이터는 `src/data/receivers.json` |
-| `src/tools/` | 수신기 스캔과 데이터 빌드(`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`) |
+| `src/tools/` | 수신기 스캔, 데이터 빌드(`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`), 수신기 점검(`check_receivers.py`) |
 | `app/` | macOS 앱(`main.swift`, `build.sh`, 아이콘) |
 | `win/` | Windows 앱(WinUI 3, C#) |
 | `renkuos/` | RenkuOS / Haiku 앱(C++, Be API) |
@@ -121,6 +121,11 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 `cd src/tools && python3 -c "import common; common.build()"`. 이어서 Mac 앱은
 `sh app/build.sh`로, RenkuOS 앱 데이터는 `sh renkuos/tools/export-data.sh`로
 갱신합니다.
+
+수신기는 대역 프로필을 바꾸기도 하고 사라지기도 합니다. `python3 src/tools/check_receivers.py`는
+수신기마다 잠깐씩(대역 전환 없이) 접속해, 프로필 id가 바뀐 곳, 대역이 없어진 곳,
+응답하지 않는 곳을 알려 줍니다. `--fix`를 붙이면 id를 고치고 더는 어느 프로필에도
+들지 않는 방송국을 뺍니다. 계속 응답하지 않는 수신기를 지우는 일은 손으로 합니다.
 
 ## 수신기 이용 예절
 

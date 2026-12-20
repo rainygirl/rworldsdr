@@ -6,7 +6,7 @@ Listen to FM, AM and shortwave broadcasts as they are received right now by
 public WebSDR receivers around the world (OpenWebRX and KiwiSDR). Pick a station
 and the app tunes that receiver for you: no account and no plug-in are needed.
 
-- 114 receivers in 36 countries: 848 FM, 370 AM and 2,140 shortwave entries
+- 105 receivers in 34 countries: 831 FM, 308 AM and 1,843 shortwave entries
 - a station-radio display with a seven-segment dial, RDS name and text, and
   signal and L/R meters
 - a live waterfall of the receiver's band, with station labels you can click
@@ -115,7 +115,7 @@ R AppMarket. To build it from source, see [renkuos/README.md](renkuos/README.md)
 | --- | --- |
 | `index.html` | the built web app (template and data in one file; released as `rworldsdr.html`) |
 | `src/template.html` | the page source; `src/data/receivers.json` is the station data |
-| `src/tools/` | receiver scans and the data build (`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`) |
+| `src/tools/` | receiver scans, the data build (`gen_new.py`, `add_unnamed.py`, `fmpeaks.py`) and the receiver check (`check_receivers.py`) |
 | `app/` | the macOS app (`main.swift`, `build.sh`, icon) |
 | `win/` | the Windows app (WinUI 3, C#) |
 | `renkuos/` | the RenkuOS / Haiku app (C++, Be API) |
@@ -127,6 +127,12 @@ After a change to the template or the data, rebuild `index.html` with
 `cd src/tools && python3 -c "import common; common.build()"`. Then run
 `sh app/build.sh` for the Mac app, and `sh renkuos/tools/export-data.sh` for the
 RenkuOS app.
+
+Receivers change their band profiles and go away. `python3 src/tools/check_receivers.py`
+visits each one briefly (no band switches) and lists those whose profile ids
+changed, whose band is gone or that do not answer; with `--fix` it updates the
+ids and drops the stations no profile covers any more. Removing a receiver that
+stays down is left to hand.
 
 ## A note on the receivers
 
