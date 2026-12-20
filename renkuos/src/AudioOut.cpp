@@ -4,9 +4,29 @@
 #include <OS.h>
 #include <SoundPlayer.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+
+// The jitter buffer's target, in seconds: where it starts, how far an
+// underrun raises it, and its limit. A virtual machine's sound card takes
+// its buffers in bursts, so 0.3 s (what this used to keep) ran dry there.
+static const double kTargetStart = 0.6;
+static const double kTargetStep = 0.2;
+static const double kTargetMax = 1.2;
+// a stretch without underruns after which the target comes down a step
+static const bigtime_t kTargetRelax = 120000000;
+// The resampler runs at most this much faster or slower than the nominal
+// ratio, to bring the buffer back to its target: inaudible, and enough for
+// clocks a few tenths of a percent apart.
+static const double kMaxCorrection = 0.005;
+// how quickly the fill level the correction follows reacts, in seconds
+static const double kFillSmoothing = 4.0;
+// beyond the target by this much (a burst after the network stalled), the
+// oldest audio is dropped down to the target
+static const double kTrimExcess = 1.0;
+static const double kFadeIn = 0.02, kFadeOut = 0.01, kCrossfade = 0.01;
 
 AudioOut::AudioOut()
 	:
@@ -21,25 +41,31 @@ AudioOut::AudioOut()
 	fPrev(0),
 	fGain(1),
 	fPeak(0),
+	fTarget(kTargetStart),
+	fAvgFill(0),
+	fCorrection(1),
+	fLast(0),
+	fFadeIn(0),
+	fLastUnderrun(0),
+	fStarted(false),
 	fLog(NULL),
-	fUnderruns(0),
-	fTrims(0),
-	fSilent(0),
-	fLogPushed(0),
-	fLogPlayed(0),
 	fLogNext(0),
-	fLogStart(0),
 	fLastFill(0),
 	fMaxGap(0),
+	fLogStart(0),
 	fMinFill(1e9),
-	fMaxFill(0)
+	fMaxFill(0),
+	fLogPushed(0),
+	fLogPlayed(0)
 {
+	memset(&fStats, 0, sizeof(fStats));
 	const char* log = getenv("RWORLDSDR_AUDIO_LOG");
 	if (log != NULL && log[0] != '\0' && strcmp(log, "0") != 0) {
 		fLog = strcmp(log, "1") == 0 ? stderr : fopen(log, "a");
 		if (fLog != NULL)
 			setvbuf(fLog, NULL, _IOLBF, 0);
 	}
+
 	media_raw_audio_format format = media_raw_audio_format::wildcard;
 	format.frame_rate = 48000;
 	format.channel_count = 2;
@@ -52,7 +78,7 @@ AudioOut::AudioOut()
 		fPlayer->Start();
 		fPlayer->SetHasData(true);
 	}
-	fRing.resize((size_t)(fOutRate * 4));
+	fRing.resize(Frames(4));
 }
 
 AudioOut::~AudioOut()
@@ -74,8 +100,10 @@ AudioOut::Push(const int16_t* pcm, size_t count, int rate)
 		fPhase = 0;
 		fPrev = 0;
 	}
-	// linear interpolation to the output rate; position -1 is the previous block's last sample
-	double step = rate / fOutRate;
+	// linear interpolation to the output rate, a little faster or slower to
+	// keep the buffer at its target; position -1 is the previous block's
+	// last sample
+	double step = rate / fOutRate * fCorrection;
 	fScratch.clear();
 	for (;;) {
 		double pos = fPhase - 1;
@@ -97,12 +125,21 @@ AudioOut::Push(const int16_t* pcm, size_t count, int rate)
 		fRing[(fRead + fCount) % cap] = fScratch[i];
 		fCount++;
 	}
-	// too much latency built up (network burst): keep the newest 0.3 s
-	size_t keep = (size_t)(fOutRate * 0.3);
-	if (fCount > (size_t)(fOutRate * 1.5)) {
-		fRead = (fRead + fCount - keep) % cap;
+	// far too much built up (the network stalled, then delivered it all at
+	// once): drop the oldest down to the target, crossfading from what was
+	// next to play into what is next now
+	size_t keep = Frames(fTarget);
+	if (!fPrefill && fCount > Frames(fTarget + kTrimExcess)) {
+		size_t from = fRead, to = (fRead + fCount - keep) % cap;
+		size_t n = std::min(Frames(kCrossfade), keep);
+		for (size_t i = 0; i < n; i++) {
+			float w = (float)(i + 1) / (n + 1);
+			float& s = fRing[(to + i) % cap];
+			s = fRing[(from + i) % cap] * (1 - w) + s * w;
+		}
+		fRead = to;
 		fCount = keep;
-		fTrims++;
+		fStats.trims++;
 	}
 }
 
@@ -112,7 +149,11 @@ AudioOut::Clear()
 	BAutolock lock(fLock);
 	fRead = fCount = 0;
 	fPrefill = true;
+	fStarted = false;
 	fInRate = 0;
+	fAvgFill = 0;
+	fCorrection = 1;
+	fLast = 0;
 }
 
 void
@@ -139,33 +180,74 @@ AudioOut::Fill(float* out, size_t frames, int channels)
 	if (fLastFill > 0 && now - fLastFill > fMaxGap)
 		fMaxGap = now - fLastFill;
 	fLastFill = now;
+
 	double fill = fCount / fOutRate;
 	if (fill < fMinFill) fMinFill = fill;
 	if (fill > fMaxFill) fMaxFill = fill;
-	bool wasPlaying = !fPrefill || fCount >= (size_t)(fOutRate * 0.3);
-	if (fPrefill && fCount >= (size_t)(fOutRate * 0.3))
+	if (fPrefill && fCount >= Frames(fTarget)) {
 		fPrefill = false;
-	size_t cap = fRing.size();
-	for (size_t i = 0; i < frames; i++) {
-		float v = 0;
-		if (fPrefill || fCount == 0)
-			fSilent++;
-		if (!fPrefill && fCount > 0) {
-			v = fRing[fRead] * fGain;
-			fRead = (fRead + 1) % cap;
-			fCount--;
-			if (v > 1) v = 1;
-			if (v < -1) v = -1;
-			if (std::fabs(v) > fPeak) fPeak = std::fabs(v);
+		fStarted = true;
+		fFadeIn = Frames(kFadeIn);
+		fAvgFill = fill;
+		fLastUnderrun = fLastUnderrun > 0 ? fLastUnderrun : now;
+	}
+
+	size_t n = 0;
+	if (!fPrefill) {
+		// the correction follows the smoothed fill level: a buffer above
+		// its target is played down a little faster, one below it slower
+		double a = std::min(1.0, frames / fOutRate / kFillSmoothing);
+		fAvgFill += (fill - fAvgFill) * a;
+		double c = (fAvgFill - fTarget) / fTarget * 2 * kMaxCorrection;
+		fCorrection = 1 + std::max(-kMaxCorrection, std::min(kMaxCorrection, c));
+		n = std::min(frames, fCount);
+		// a long stretch without underruns: try a shorter delay again
+		if (fTarget > kTargetStart && now - fLastUnderrun > kTargetRelax) {
+			fTarget = std::max(kTargetStart, fTarget - kTargetStep / 2);
+			fLastUnderrun = now;
 		}
+	}
+	size_t cap = fRing.size();
+	size_t fadeOut = n < frames ? std::min(n, Frames(kFadeOut)) : 0;
+	size_t i = 0;
+	for (; i < n; i++) {
+		float v = fRing[fRead];
+		fRead = (fRead + 1) % cap;
+		fCount--;
+		if (fFadeIn > 0) {
+			v *= 1 - (float)fFadeIn / Frames(kFadeIn);
+			fFadeIn--;
+		}
+		if (fadeOut > 0 && i >= n - fadeOut)
+			v *= (float)(n - i) / (fadeOut + 1);
+		fLast = v;
+		v *= fGain;
+		if (v > 1) v = 1;
+		if (v < -1) v = -1;
+		if (std::fabs(v) > fPeak) fPeak = std::fabs(v);
 		for (int c = 0; c < channels; c++)
 			out[i * channels + c] = v;
 	}
+	// what was not there: silence, reached from the last sample played
+	// without a click when the buffer ran dry exactly at a buffer's start
+	size_t ramp = fadeOut == 0 && fLast != 0 ? std::min(frames - i, (size_t)64) : 0;
+	for (size_t r = 0; i < frames; i++, r++) {
+		float v = r < ramp ? fLast * fGain * (float)(ramp - r) / (ramp + 1) : 0;
+		for (int c = 0; c < channels; c++)
+			out[i * channels + c] = v;
+	}
+	if (n < frames)
+		fLast = 0;
 	fLogPlayed += frames;
-	if (wasPlaying && fCount == 0)
-		fUnderruns++;
-	if (fCount == 0)
-		fPrefill = true; // underrun: rebuild the buffer before playing on
+	if (n < frames)
+		fStats.silent += frames - n;
+	if (!fPrefill && n < frames) {
+		// underrun: wait for a deeper buffer before playing on
+		fPrefill = true;
+		fStats.underruns++;
+		fTarget = std::min(kTargetMax, fTarget + kTargetStep);
+		fLastUnderrun = now;
+	}
 	if (fLog != NULL)
 		Log(now);
 }
@@ -181,13 +263,13 @@ AudioOut::Log(bigtime_t now)
 	if (now < fLogNext)
 		return;
 	double secs = (now - fLogStart) / 1e6;
-	fprintf(fLog, "rworldsdr audio: fill %.2f s (%.2f..%.2f) target 0.30 s"
-		" correction +0 ppm in %.0f/s out %.0f/s longest wait %.0f ms"
+	fprintf(fLog, "rworldsdr audio: fill %.2f s (%.2f..%.2f) target %.2f s"
+		" correction %+.0f ppm in %.0f/s out %.0f/s longest wait %.0f ms"
 		" underruns %llu trims %llu silent %.2f s\n",
-		fCount / fOutRate, fMinFill > 1e8 ? 0 : fMinFill, fMaxFill,
-		fLogPushed / secs, fLogPlayed / secs, fMaxGap / 1000.0,
-		(unsigned long long)fUnderruns, (unsigned long long)fTrims,
-		fSilent / fOutRate);
+		fCount / fOutRate, fMinFill > 1e8 ? 0 : fMinFill, fMaxFill, fTarget,
+		(fCorrection - 1) * 1e6, fLogPushed / secs, fLogPlayed / secs,
+		fMaxGap / 1000.0, (unsigned long long)fStats.underruns,
+		(unsigned long long)fStats.trims, fStats.silent / fOutRate);
 	fLogNext = now + 10000000;
 	fLogStart = now;
 	fLogPushed = fLogPlayed = 0;
