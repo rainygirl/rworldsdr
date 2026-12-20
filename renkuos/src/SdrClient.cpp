@@ -73,6 +73,7 @@ struct SdrConn {
 	double mySwitch;          // when our selectprofile went out; 0: no switch of ours pending
 	int switchTries;
 	bool switchFailed;
+	bool noCover;             // no profile holds the station: we stay where the receiver is
 	bool haveProfiles;        // the server's own profile list has arrived
 	std::vector<std::string> liveProfiles;
 	Adpcm hd, low;
@@ -90,7 +91,7 @@ struct SdrConn {
 	std::vector<int16_t> pcm;
 
 	SdrConn() : L(NULL), r(NULL), dead(false), gone(false), owrxUp(false), cf(0), sr(0), fftComp("adpcm"),
-		audComp("adpcm"), mySwitch(0), switchTries(0), switchFailed(false), haveProfiles(false),
+		audComp("adpcm"), mySwitch(0), switchTries(0), switchFailed(false), noCover(false), haveProfiles(false),
 		metaFrom(0), sndUp(false), wfUp(false),
 		kbw(30e6), zmax(14), krate(12000), viewSet(false), vz(0), vcf(0), vsr(0) {}
 
@@ -102,23 +103,10 @@ struct SdrConn {
 		return "Playing · " + r->place + " · " + FormatFreq(cur.f) + " " + FreqUnit(cur) + " " + mode;
 	}
 
-	bool Covers(double f)
+	// the receiver's current window holds the station (same rule as ProfileFor)
+	bool Covers()
 	{
-		return (!curProfile.empty() || r->locked) && cf > 0 && sr > 0
-			&& std::fabs(f - cf) < sr / 2 - (f > 30e6 ? 9e4 : 5e3);
-	}
-
-	const Profile* ProfileFor(double f)
-	{
-		const Profile* best = NULL;
-		double bd = 1e18;
-		for (size_t i = 0; i < r->profiles.size(); i++) {
-			const Profile& p = r->profiles[i];
-			if (f < p.cf - p.sr / 2 + 9e4 || f > p.cf + p.sr / 2 - 9e4) continue;
-			double d = std::fabs(f - p.cf);
-			if (d < bd) { bd = d; best = &p; }
-		}
-		return best != NULL ? best : (r->profiles.empty() ? NULL : &r->profiles[0]);
+		return (!curProfile.empty() || r->locked) && Fits(cur, cf, sr);
 	}
 
 	void ResetMeta()
@@ -140,7 +128,7 @@ struct SdrConn {
 	// station, its spectrum rows (still the old band) are held back.
 	static const int kSwitchTimeout = 8;
 
-	bool Switching() { return mySwitch > 0 && !r->locked && !Covers(cur.f); }
+	bool Switching() { return mySwitch > 0 && !r->locked && !Covers(); }
 
 	bool ProfileOffered(const std::string& id)
 	{
@@ -180,9 +168,16 @@ struct SdrConn {
 
 	void OwrxApply()
 	{
-		if (Covers(cur.f) || r->locked) { mySwitch = 0; SendDsp(); return; }
-		const Profile* p = ProfileFor(cur.f);
-		if (p == NULL) { SendDsp(); return; }
+		noCover = false;
+		if (Covers() || r->locked) { mySwitch = 0; SendDsp(); return; }
+		const Profile* p = ProfileFor(*r, cur);
+		if (p == NULL) {
+			// no band of this receiver holds it: say so, never switch to another band
+			mySwitch = 0;
+			noCover = true;
+			Status("This receiver doesn't cover " + FormatFreq(cur.f) + " " + FreqUnit(cur) + " · try another");
+			return;
+		}
 		if (p->id != curProfile || mySwitch == 0) {
 			curProfile = p->id;
 			mySwitch = 1; // pending even if the list says it is gone
@@ -228,11 +223,12 @@ struct SdrConn {
 			if ((x = v->Find("center_freq")) && x->AsDouble() != cf) { cf = x->AsDouble(); changed = true; }
 			if ((x = v->Find("samp_rate")) && x->AsDouble() != sr) { sr = x->AsDouble(); changed = cf > 0; }
 			if (changed) {
-				if (std::fabs(cur.f - cf) <= sr / 2 - 9e4) {
+				if (Fits(cur, cf, sr)) {
 					mySwitch = 0;
 					switchFailed = false;
+					noCover = false;
 					SendDsp();
-				} else if (mySwitch == 0) {
+				} else if (mySwitch == 0 && !noCover) {
 					// ours first report the old band: this is someone else moving the shared receiver
 					curProfile.clear();
 					Status("Another listener changed the band · pick the station again to return");
@@ -330,7 +326,7 @@ struct SdrConn {
 	void KiwiTune()
 	{
 		if (!sndUp) return;
-		if (!Covers(cur.f)) {
+		if (!Covers()) {
 			KiwiView(cur.f);
 			curProfile = viewId;
 			cf = vcf;

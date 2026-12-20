@@ -1,7 +1,12 @@
 // Host test of the OpenWebRX band switch against a fake local server
 // (macOS/Linux, no network): the receiver sits on a 70 cm profile, we tune an
 // FM station and the server answers the selectprofile in different ways.
-//   owrxswitch [scenario...]   scenarios: ok late gone silent (default: all)
+// The edge scenarios put the station near the edge of the other profile:
+//   edgefm  WFM 90 kHz inside it, edgesw  AM 5 kHz inside a 40 m profile:
+//           both switch to it and play;
+//   nocover AM 3 kHz inside: no profile holds it, so no switch (not to the
+//           first profile either) and a "doesn't cover ... try another" status.
+//   owrxswitch [scenario...]   scenarios: ok late gone silent edgefm edgesw nocover (default: all)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/select.h>
@@ -22,7 +27,21 @@
 
 namespace {
 
-const double kOldCf = 438e6, kNewCf = 88e6, kSr = 2.4e6, kStation = 88.1e6;
+const double kOldCf = 438e6, kSr = 2.4e6;
+
+// the other profile's centre and the station, per scenario
+struct Case {
+	double newCf, f;
+	const char* mod;
+};
+
+Case CaseFor(const std::string& scenario)
+{
+	if (scenario == "edgefm") return Case{ 88e6, 88e6 - kSr / 2 + 90e3, "wfm" };
+	if (scenario == "edgesw") return Case{ 7.1e6, 7.1e6 - kSr / 2 + 5e3, "am" };
+	if (scenario == "nocover") return Case{ 7.1e6, 7.1e6 - kSr / 2 + 3e3, "am" };
+	return Case{ 88e6, 88.1e6, "wfm" };
+}
 
 double Now()
 {
@@ -30,6 +49,7 @@ double Now()
 }
 
 struct Probe : SdrListener {
+	double station = 0;
 	std::mutex m;
 	std::vector<std::string> status;
 	size_t rows = 0, badRows = 0, audio = 0;
@@ -39,7 +59,7 @@ struct Probe : SdrListener {
 	{
 		std::lock_guard<std::mutex> l(m);
 		rows++;
-		if (std::fabs(kStation - cf) > sr / 2) badRows++; // an axis that does not hold the station
+		if (std::fabs(station - cf) > sr / 2) badRows++; // an axis that does not hold the station
 	}
 	void SdrSignal(int) override {}
 	void SdrText(const std::string&, bool) override {}
@@ -72,8 +92,9 @@ std::string Config(double cf)
 // one fake OpenWebRX session; counts the client's selectprofile/dspcontrol
 struct Server {
 	std::string scenario;
+	double newCf = 0;
 	int lfd = -1, port = 0;
-	std::atomic<int> selects{0}, dsps{0};
+	std::atomic<int> selects{0}, anySelect{0}, dsps{0};
 	std::atomic<bool> stop{false};
 	std::thread t;
 
@@ -133,16 +154,17 @@ struct Server {
 				std::string p = in.substr(at + 4, len);
 				for (size_t i = 0; i < len; i++) p[i] ^= in[at + (i & 3)];
 				in.erase(0, at + 4 + len);
+				if (p.find("selectprofile") != std::string::npos) anySelect++;
 				if (p.find("selectprofile") != std::string::npos && p.find("s|fm") != std::string::npos) {
 					int n = ++selects;
 					// ok: honoured; late: the first one is lost; gone/silent: ignored
-					if (scenario == "ok" || (scenario == "late" && n == 2)) switchAt = Now() + 0.4;
+					if (scenario != "gone" && scenario != "silent" && (scenario != "late" || n == 2)) switchAt = Now() + 0.4;
 				}
 				if (p.find("dspcontrol") != std::string::npos && p.find("offset_freq") != std::string::npos) dsps++;
 			}
 			if (switchAt > 0 && Now() > switchAt && !moved) {
 				SendFrame(fd, 1, Config(kOldCf + 1e3)); // an intermediate config, still the old band
-				SendFrame(fd, 1, Config(kNewCf));
+				SendFrame(fd, 1, Config(newCf));
 				moved = true;
 			}
 			if (Now() - lastFft > 0.1) {
@@ -164,8 +186,10 @@ struct Server {
 
 bool RunScenario(const std::string& scenario)
 {
+	Case k = CaseFor(scenario);
 	Server srv;
 	srv.scenario = scenario;
+	srv.newCf = k.newCf;
 	srv.Start();
 	Receiver r;
 	r.key = "fake";
@@ -173,26 +197,31 @@ bool RunScenario(const std::string& scenario)
 	r.kiwi = r.locked = false;
 	r.ws = "ws://127.0.0.1:" + std::to_string(srv.port) + "/ws/";
 	r.profiles.push_back(Profile{ "s|70cm", kOldCf, kSr });
-	r.profiles.push_back(Profile{ "s|fm", kNewCf, kSr });
+	r.profiles.push_back(Profile{ "s|fm", k.newCf, kSr });
 	Station s;
-	s.f = kStation;
-	s.band = "FM";
-	s.mod = "wfm";
+	s.f = k.f;
+	s.band = std::string(k.mod) == "wfm" ? "FM" : "SW";
+	s.mod = k.mod;
 	s.name = "Test FM";
 	r.stations.push_back(s);
 	Probe p;
+	p.station = k.f;
 	SdrClient c(&p);
 	c.Tune(&r, &r.stations[0]);
-	double secs = scenario == "ok" ? 3 : scenario == "gone" ? 3 : 19;
+	double secs = scenario == "late" || scenario == "silent" ? 19 : 3;
 	std::this_thread::sleep_for(std::chrono::milliseconds((int)(secs * 1000)));
 	c.Stop();
 	srv.Stop();
 
+	bool noCover = p.Saw("doesn't cover"), moved = p.Saw("Another listener");
 	bool pass;
 	std::lock_guard<std::mutex> l(p.m);
-	if (scenario == "ok" || scenario == "late")
+	bool plays = scenario == "ok" || scenario == "late" || scenario == "edgefm" || scenario == "edgesw";
+	if (plays)
 		pass = p.badRows == 0 && p.rows > 0 && srv.dsps > 0 && p.audio > 0
-			&& srv.selects == (scenario == "ok" ? 1 : 2);
+			&& srv.selects == (scenario == "late" ? 2 : 1);
+	else if (scenario == "nocover") // no selectprofile at all: not s|fm, not the first profile
+		pass = srv.anySelect == 0 && srv.dsps == 0 && noCover && !moved;
 	else if (scenario == "gone")
 		pass = p.badRows == 0 && p.rows == 0 && srv.dsps == 0 && srv.selects <= 1;
 	else // silent: one retry, then a clear status
@@ -200,9 +229,9 @@ bool RunScenario(const std::string& scenario)
 	bool told = false;
 	for (size_t i = 0; i < p.status.size(); i++)
 		if (p.status[i].find(" · try another") != std::string::npos) told = true;
-	if (scenario == "gone" || scenario == "silent") pass = pass && told;
+	if (!plays) pass = pass && told;
 	else pass = pass && !told;
-	printf("%s %-6s rows %zu (wrong axis %zu) audio %zu selectprofile %d dspcontrol %d | last status: %s\n",
+	printf("%s %-7s rows %zu (wrong axis %zu) audio %zu selectprofile %d dspcontrol %d | last status: %s\n",
 		pass ? "PASS" : "FAIL", scenario.c_str(), p.rows, p.badRows, p.audio, srv.selects.load(), srv.dsps.load(),
 		p.status.empty() ? "" : p.status.back().c_str());
 	return pass;
@@ -214,7 +243,7 @@ int main(int argc, char** argv)
 {
 	std::vector<std::string> sc;
 	for (int i = 1; i < argc; i++) sc.push_back(argv[i]);
-	if (sc.empty()) sc = { "ok", "late", "gone", "silent" };
+	if (sc.empty()) sc = { "ok", "late", "gone", "silent", "edgefm", "edgesw", "nocover" };
 	std::vector<std::thread> t;
 	std::atomic<int> failed{0};
 	for (size_t i = 0; i < sc.size(); i++)

@@ -136,8 +136,14 @@ def owrx_profiles(r):
     return out
 
 
-def covered(f, profiles):
-    return any(p['cf'] - p['sr'] / 2 + 9e4 <= f <= p['cf'] + p['sr'] / 2 - 9e4 for p in profiles)
+# the app's rule (template.html fits(), RenkuOS Stations.cpp): the demodulator's
+# passband must lie inside the window, so 90 kHz from the edge for WFM, 5 kHz otherwise
+def margin(mod):
+    return 9e4 if mod == 'wfm' else 5e3
+
+
+def covered(st, profiles):
+    return any(abs(st['f'] - p['cf']) <= p['sr'] / 2 - margin(st['mod']) for p in profiles)
 
 
 def check_owrx(r):
@@ -198,14 +204,14 @@ def fix(rec, report):
         # a station the remaining profiles miss: take the offered profile nearest to it, if any covers it
         offered = [dict(id=i, cf=c, sr=s) for i, _, c, s in res['offered'] if c and s]
         for st in sorted(r['stations'], key=lambda s: s['f']):
-            if covered(st['f'], profs):
+            if covered(st, profs):
                 continue
-            cand = [p for p in offered if covered(st['f'], [p])]
+            cand = [p for p in offered if covered(st, [p])]
             if cand:
                 profs.append(min(cand, key=lambda p: abs(p['cf'] - st['f'])))
         r['profiles'] = sorted(profs, key=lambda p: p['cf'])
         before = len(r['stations'])
-        r['stations'] = [s for s in r['stations'] if covered(s['f'], r['profiles'])]
+        r['stations'] = [s for s in r['stations'] if covered(s, r['profiles'])]
         res['dropped_stations'] = before - len(r['stations'])
 
 

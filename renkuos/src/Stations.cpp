@@ -143,6 +143,30 @@ FreqUnit(const Station& s)
 	return s.band == "FM" ? "MHz" : "kHz";
 }
 
+double
+EdgeMargin(const std::string& mod)
+{
+	return mod == "wfm" ? 9e4 : 5e3;
+}
+
+bool
+Fits(const Station& s, double cf, double sr)
+{
+	return cf > 0 && sr > 0 && std::fabs(s.f - cf) <= sr / 2 - EdgeMargin(s.mod);
+}
+
+const Profile*
+ProfileFor(const Receiver& r, const Station& s)
+{
+	const Profile* best = NULL;
+	for (size_t i = 0; i < r.profiles.size(); i++) {
+		const Profile& p = r.profiles[i];
+		if (Fits(s, p.cf, p.sr) && (best == NULL || std::fabs(s.f - p.cf) < std::fabs(s.f - best->cf)))
+			best = &p;
+	}
+	return best;
+}
+
 std::string
 Fold(const std::string& text)
 {

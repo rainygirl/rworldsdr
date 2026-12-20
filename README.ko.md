@@ -6,7 +6,7 @@
 방송을 듣는 앱입니다. 방송국을 고르면 앱이 그 수신기를 알아서 맞춥니다. 계정이나
 플러그인은 필요 없습니다.
 
-- 34개국의 수신기 105곳: FM 831, AM 308, 단파 1,843개 항목
+- 34개국의 수신기 105곳: FM 831, AM 308, 단파 1,842개 항목
 - 라디오 표시창: 7세그먼트 주파수, RDS 이름과 텍스트, 신호 세기와 L/R 미터
 - 수신기 대역의 실시간 워터폴과 방송국 라벨. 라벨을 누르면 그 방송국으로 바뀝니다.
 - 방송국, 장르, 지역, 주파수로 검색. 지역을 누르면 그 수신기의 방송만 보입니다.
@@ -120,7 +120,10 @@ Deskbar의 **Applications > R WorldSDR**에서 실행합니다. R AppMarket에�
 템플릿이나 데이터를 바꾼 뒤에는 `index.html`을 다시 빌드합니다:
 `cd src/tools && python3 -c "import common; common.build()"`. 이어서 Mac 앱은
 `sh app/build.sh`로, RenkuOS 앱 데이터는 `sh renkuos/tools/export-data.sh`로
-갱신합니다.
+갱신합니다. 그다음 `node src/tools/fitcheck.js`로 OpenWebRX 방송국이 모두 자기를
+담는 대역 프로필 안에 있는지 확인합니다. 프로필 가장자리에서 FM은 90 kHz, AM과
+단파는 5 kHz 안쪽이어야 합니다(웹 페이지, RenkuOS 앱, `check_receivers.py`가 같은
+규칙을 씁니다).
 
 수신기는 대역 프로필을 바꾸기도 하고 사라지기도 합니다. `python3 src/tools/check_receivers.py`는
 수신기마다 잠깐씩(대역 전환 없이) 접속해, 프로필 id가 바뀐 곳, 대역이 없어진 곳,

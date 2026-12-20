@@ -6,7 +6,7 @@ Listen to FM, AM and shortwave broadcasts as they are received right now by
 public WebSDR receivers around the world (OpenWebRX and KiwiSDR). Pick a station
 and the app tunes that receiver for you: no account and no plug-in are needed.
 
-- 105 receivers in 34 countries: 831 FM, 308 AM and 1,843 shortwave entries
+- 105 receivers in 34 countries: 831 FM, 308 AM and 1,842 shortwave entries
 - a station-radio display with a seven-segment dial, RDS name and text, and
   signal and L/R meters
 - a live waterfall of the receiver's band, with station labels you can click
@@ -126,7 +126,10 @@ are not in the repository; the scan tools recreate them.
 After a change to the template or the data, rebuild `index.html` with
 `cd src/tools && python3 -c "import common; common.build()"`. Then run
 `sh app/build.sh` for the Mac app, and `sh renkuos/tools/export-data.sh` for the
-RenkuOS app.
+RenkuOS app. `node src/tools/fitcheck.js` then checks that every OpenWebRX
+station lies on a band profile that holds it: 90 kHz inside the profile's edge
+for FM, 5 kHz for AM and shortwave (the rule the page, the RenkuOS app and
+`check_receivers.py` share).
 
 Receivers change their band profiles and go away. `python3 src/tools/check_receivers.py`
 visits each one briefly (no band switches) and lists those whose profile ids

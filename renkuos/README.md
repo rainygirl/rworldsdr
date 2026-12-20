@@ -49,6 +49,13 @@ regenerate them.
 
 ## Changes
 
+- 1.2.2: stations near a band edge play on the right band. A shortwave or
+  AM station within 90 kHz of a profile's edge (Alamogordo, Salto do Lontra,
+  Bremen and 18 more receivers, 87 stations) found no profile and switched the
+  receiver to its first band instead. A window now holds a station when the
+  demodulator's passband fits: 90 kHz from the edge for FM, 5 kHz for AM and
+  shortwave. A station no band holds gets "This receiver doesn't cover ... ·
+  try another" and no band switch. One such station removed from the data.
 - 1.2.1: smoother sound. The audio buffer adapts (0.6 s, up to 1.2 s after
   an underrun) and follows the sound card's clock by resampling within 0.5%,
   so a sound card that runs slightly fast or slow no longer drains or floods

@@ -129,7 +129,7 @@ const flag = cc => String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397
 const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 let view = null, live = null; // null view = all receivers; // receiver shown / receiver connected
 let ws = null, ac = null, gain = null, playAt = 0, cfg = {}, curProfile = null, cur = null, fftComp = 'adpcm', audComp = 'adpcm';
-let mySwitch = 0, kwf = null, kka = null, kiw = {bw: 30e6, zmax: 14, rate: 12000, codec: null};
+let mySwitch = 0, noCover = false, kwf = null, kka = null, kiw = {bw: 30e6, zmax: 14, rate: 12000, codec: null};
 let prevPi = null, fft = null, hdCodec = new Adpcm(), lowCodec = new Adpcm(), meta = {}, metaFrom = 0;
 
 // ---- receiver tabs / station grid ----
@@ -291,16 +291,18 @@ function kiwiView(f) {
   const sr = bw / 32, cf = Math.min(bw - sr / 2, Math.max(sr / 2, Math.round(f / 250e3) * 250e3));
   return {id: 'k5@' + cf, z: 5, cf, sr};
 }
-// true when the receiver's current window already contains f: retune without switching band
-function covers(f) { return !!((curProfile || (live && live.locked)) && cfg.center_freq && cfg.samp_rate && Math.abs(f - cfg.center_freq) < cfg.samp_rate / 2 - (f > 30e6 ? 9e4 : 5e3)); }
-function profFor(r, f) {
-  if (isKiwi(r)) return r === live && kiw.view && covers(f) ? kiw.view : kiwiView(f);
-  let best = null, bd = 1e18;
-  for (const p of r.profiles) {
-    if (f < p.cf - p.sr / 2 + 9e4 || f > p.cf + p.sr / 2 - 9e4) continue;
-    const d = Math.abs(f - p.cf); if (d < bd) { bd = d; best = p; }
-  }
-  return best || r.profiles[0];
+// a window cf +- sr/2 holds station s when the demodulator's passband fits inside it:
+// 90 kHz from the edge for WFM, 5 kHz otherwise (RenkuOS Stations.cpp and check_receivers.py: same rule)
+const edgeMargin = mod => mod === 'wfm' ? 9e4 : 5e3;
+const fits = (s, cf, sr) => !!(cf > 0 && sr > 0 && Math.abs(s.f - cf) <= sr / 2 - edgeMargin(s.mod));
+// true when the receiver's current window already holds s: retune without switching band
+function covers(s) { return !!((curProfile || (live && live.locked)) && fits(s, cfg.center_freq, cfg.samp_rate)); }
+// the window for station s; OpenWebRX: the profile that holds it (centred nearest), else null
+function profFor(r, s) {
+  if (isKiwi(r)) return r === live && kiw.view && covers(s) ? kiw.view : kiwiView(s.f);
+  let best = null;
+  for (const p of r.profiles) if (fits(s, p.cf, p.sr) && (!best || Math.abs(s.f - p.cf) < Math.abs(s.f - best.cf))) best = p;
+  return best;
 }
 
 function tune(r, s) {
@@ -348,8 +350,11 @@ function connect() {
 function applyTune() {
   if (!cur || !ws || ws.readyState !== 1) return;
   if (isKiwi(live)) return kiwiTune();
-  if (covers(cur.f) || live.locked) return sendDsp(); // locked: band is fixed by the operator
-  const p = profFor(live, cur.f);
+  noCover = false;
+  if (covers(cur) || live.locked) return sendDsp(); // locked: band is fixed by the operator
+  const p = profFor(live, cur);
+  noCover = !p;
+  if (!p) return status("This receiver doesn't cover " + fmt(cur.f) + ' ' + unitOf(cur) + ' · try another'); // never another band
   if (p.id !== curProfile) {
     curProfile = p.id; cfg.center_freq = null; fft = null; wfClear(); mySwitch = performance.now();
     ws.send(JSON.stringify({type: 'selectprofile', params: {profile: p.id}}));
@@ -380,13 +385,13 @@ function onMsg(e) {
       Object.assign(cfg, v);
       if (changed) {
         fft = null; wfClear();
-        if (cur && Math.abs(cur.f - cfg.center_freq) > cfg.samp_rate / 2 - 9e4) {
+        if (cur && !fits(cur, cfg.center_freq, cfg.samp_rate)) {
           // during our own band switch the server may report intermediate configs: wait for ours
-          if (performance.now() - mySwitch > 10000) {
+          if (performance.now() - mySwitch > 10000 && !noCover) {
             curProfile = null; // someone else moved the shared receiver
             status('Another listener changed the band · click the station again to return');
           }
-        } else { mySwitch = 0; sendDsp(); }
+        } else { mySwitch = 0; noCover = false; sendDsp(); }
       }
     } else if (j.type === 'metadata' && v && cur && cur.band === 'FM' && performance.now() > metaFrom) {
       // the server's RDS decoder keeps the previous station's data for a while: skip it
@@ -441,7 +446,7 @@ function kiwiConnect() {
   kka = setInterval(() => { for (const w of [ws, kwf]) if (w && w.readyState === 1) w.send('SET keepalive'); }, 5000);
 }
 function kiwiTune() {
-  if (!covers(cur.f)) { const v = kiw.view = kiwiView(cur.f); curProfile = v.id; fft = null; wfClear(); cfg.center_freq = v.cf; cfg.samp_rate = v.sr; kiwiZoom(); }
+  if (!covers(cur)) { const v = kiw.view = kiwiView(cur.f); curProfile = v.id; fft = null; wfClear(); cfg.center_freq = v.cf; cfg.samp_rate = v.sr; kiwiZoom(); }
   ws.send('SET mod=am low_cut=-4500 high_cut=4500 freq=' + (cur.f / 1e3).toFixed(3));
   playAt = 0; $('rt').textContent = (onAir(cur) || cur).desc || '';
   status('Playing · ' + live.place + ' · ' + fmt(cur.f) + ' ' + unitOf(cur) + ' AM');
@@ -566,7 +571,7 @@ function draw() {
   if (cv.width !== W * r || cv.height !== H * r) { cv.width = W * r; cv.height = H * r; }
   g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
   const idle = ALL.find(x => x.s.band === band && onAir(x.s));
-  const rx = live || (idle ? idle.r : RECEIVERS[0]), p = cur && live ? profFor(live, cur.f) : idle ? profFor(idle.r, idle.s.f) : rx.profiles[0];
+  const rx = live || (idle ? idle.r : RECEIVERS[0]), p = (cur && live ? profFor(live, cur) : idle ? profFor(idle.r, idle.s) : null) || rx.profiles[0];
   const lbBand = cur && live ? cur.band : band;
   const have = live && cfg.center_freq && fft;
   const lo = have ? cfg.center_freq - cfg.samp_rate / 2 : p.cf - p.sr / 2, hi = have ? cfg.center_freq + cfg.samp_rate / 2 : p.cf + p.sr / 2;

@@ -29,23 +29,19 @@ enum {
 // the window the page shows for a station: KiwiSDR zoom, or the OpenWebRX
 // profile closest to it
 void
-ViewFor(const Receiver& r, double f, double& cf, double& sr)
+ViewFor(const Receiver& r, const Station& s, double& cf, double& sr)
 {
 	cf = sr = 0;
 	if (r.kiwi) {
-		const double bw = 30e6;
+		const double bw = 30e6, f = s.f;
 		if (f < 2e6) { sr = bw / 16; cf = std::max(sr / 2, 1.115e6); return; }
 		sr = bw / 32;
 		cf = std::min(bw - sr / 2, std::max(sr / 2, std::floor(f / 250e3 + 0.5) * 250e3));
 		return;
 	}
-	double bd = 1e18;
-	for (size_t i = 0; i < r.profiles.size(); i++) {
-		const Profile& p = r.profiles[i];
-		if (f < p.cf - p.sr / 2 + 9e4 || f > p.cf + p.sr / 2 - 9e4) continue;
-		if (std::fabs(f - p.cf) < bd) { bd = std::fabs(f - p.cf); cf = p.cf; sr = p.sr; }
-	}
-	if (sr == 0 && !r.profiles.empty()) { cf = r.profiles[0].cf; sr = r.profiles[0].sr; }
+	const Profile* p = ProfileFor(r, s);
+	if (p == NULL && !r.profiles.empty()) p = &r.profiles[0]; // only the idle axis: nothing is tuned
+	if (p != NULL) { cf = p->cf; sr = p->sr; }
 }
 
 // The window's first frame: the page's 1040 x 740 at 40, 40, in screen
@@ -260,7 +256,7 @@ MainWindow::UpdateDial()
 	const Receiver& r = fReceivers[ri];
 	const Station& cur = r.stations[si];
 	double cf, sr;
-	ViewFor(r, cur.f, cf, sr);
+	ViewFor(r, cur, cf, sr);
 	fWaterfall->SetRange(cf, sr, cur.band == "FM");
 	for (size_t i = 0; i < r.stations.size(); i++) {
 		OnAir o = StationOnAir(r.stations[i], now);

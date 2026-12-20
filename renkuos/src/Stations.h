@@ -42,6 +42,14 @@ bool LoadReceivers(const std::string& path, std::vector<Receiver>& out, std::str
 OnAir StationOnAir(const Station& s, time_t now);
 std::string FormatFreq(double f);           // 88.1 / 1215
 const char* FreqUnit(const Station& s);     // MHz / kHz
+// A receiver window (cf +- sr/2) holds a station when the demodulator's
+// passband fits inside it: 90 kHz from the edge for WFM, 5 kHz otherwise
+// (the web page's fits() and src/tools/check_receivers.py use the same rule).
+double EdgeMargin(const std::string& mod);
+bool Fits(const Station& s, double cf, double sr);
+// The OpenWebRX profile that holds the station (centred nearest to it), or
+// NULL when none does: never another band's profile.
+const Profile* ProfileFor(const Receiver& r, const Station& s);
 // lower-case ASCII with accents folded, for searching
 std::string Fold(const std::string& text);
 
