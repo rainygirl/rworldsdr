@@ -49,6 +49,12 @@ regenerate them.
 
 ## Changes
 
+- 1.2.1: smoother sound. The audio buffer adapts (0.6 s, up to 1.2 s after
+  an underrun) and follows the sound card's clock by resampling within 0.5%,
+  so a sound card that runs slightly fast or slow no longer drains or floods
+  it; short fades instead of clicks. RWORLDSDR_AUDIO_LOG=1 prints buffer
+  statistics. Under QEMU, RenkuOS arm64 with patch 0120 (48 kHz) removes the
+  remaining dropouts of the emulated HDA device.
 - 1.2.0-2: receiver data only. New profile ids for the receivers that had
   renamed their bands (Lorqui, Washington, Essen, Bradford, Beograd, Boecillo,
   Paderborn, Malaga FM, West Allis), so their stations play again; nine
