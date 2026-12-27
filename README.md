@@ -6,7 +6,7 @@ Listen to FM, AM and shortwave broadcasts as they are received right now by
 public WebSDR receivers around the world (OpenWebRX and KiwiSDR). Pick a station
 and the app tunes that receiver for you: no account and no plug-in are needed.
 
-- 105 receivers in 34 countries: 831 FM, 308 AM and 1,842 shortwave entries
+- 202 receivers in 42 countries: 1,628 FM, 1,119 AM and 1,842 shortwave entries
 - a station-radio display with a seven-segment dial, RDS name and text, and
   signal and L/R meters
 - a live waterfall of the receiver's band, with station labels you can click
@@ -41,7 +41,13 @@ connections that most receivers need.
 A native window around the same page (WKWebView, no title bar). It needs macOS 13
 or later on Apple silicon.
 
-1. Download [`R-WorldSDR-macOS.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-macOS.zip)
+Quit R WorldSDR and run this in Terminal to install or update. New installs go to `~/Applications`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rainygirl/rworldsdr/main/app/update.sh | /bin/bash
+```
+
+1. Download [`R-WorldSDR-macOS.zip`](https://github.com/rainygirl/rworldsdr/releases/download/mac-1.2.3/R-WorldSDR-macOS.zip)
    and unzip it.
 2. Move **R WorldSDR.app** to Applications.
 3. The app is signed ad hoc, not notarized, so the first time macOS refuses to

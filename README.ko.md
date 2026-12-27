@@ -6,7 +6,7 @@
 방송을 듣는 앱입니다. 방송국을 고르면 앱이 그 수신기를 알아서 맞춥니다. 계정이나
 플러그인은 필요 없습니다.
 
-- 34개국의 수신기 105곳: FM 831, AM 308, 단파 1,842개 항목
+- 42개국의 수신기 202곳: FM 1,628, AM 1,119, 단파 1,842개 항목
 - 라디오 표시창: 7세그먼트 주파수, RDS 이름과 텍스트, 신호 세기와 L/R 미터
 - 수신기 대역의 실시간 워터폴과 방송국 라벨. 라벨을 누르면 그 방송국으로 바뀝니다.
 - 방송국, 장르, 지역, 주파수로 검색. 지역을 누르면 그 수신기의 방송만 보입니다.
@@ -36,7 +36,13 @@
 같은 페이지를 네이티브 창(WKWebView, 제목 표시줄 없음)으로 띄우는 앱입니다.
 Apple Silicon Mac, macOS 13 이상이 필요합니다.
 
-1. [`R-WorldSDR-macOS.zip`](https://github.com/rainygirl/rworldsdr/releases/latest/download/R-WorldSDR-macOS.zip)을
+앱을 종료하고 터미널에서 아래 명령을 실행하면 설치 또는 업데이트됩니다. 처음 설치할 때는 `~/Applications`에 저장됩니다.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rainygirl/rworldsdr/main/app/update.sh | /bin/bash
+```
+
+1. [`R-WorldSDR-macOS.zip`](https://github.com/rainygirl/rworldsdr/releases/download/mac-1.2.3/R-WorldSDR-macOS.zip)을
    내려받아 압축을 풉니다.
 2. **R WorldSDR.app**을 응용 프로그램 폴더로 옮깁니다.
 3. 이 앱은 ad hoc 서명이라 공증(notarization)을 받지 않았습니다. 그래서 처음에는 macOS가
